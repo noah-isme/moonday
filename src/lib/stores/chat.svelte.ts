@@ -4,7 +4,7 @@ import { characterStore } from './character.svelte';
 import { settingsStore } from './settings.svelte';
 import { uiStore } from '$lib/stores/ui.svelte';
 import type { CoViewerMode } from '$lib/types/co-viewer';
-import type { ImageAttachment, UrlContext } from '$lib/types/multimodal';
+import type { ImageAttachment, UrlContext, VideoAttachment } from '$lib/types/multimodal';
 import type { ResponseFeedbackType } from '$lib/types/feedback';
 
 export interface ChatMessage {
@@ -355,6 +355,7 @@ export class ChatStore {
 			doNotRemember?: boolean;
 			coViewerMode?: CoViewerMode;
 			images?: ImageAttachment[];
+			videos?: VideoAttachment[];
 			urlContext?: UrlContext;
 		} = {}
 	) {
@@ -401,6 +402,7 @@ export class ChatStore {
 					doNotRemember: options.doNotRemember,
 					coViewerMode: options.coViewerMode,
 					images: options.images,
+					videos: options.videos,
 					urlContext: options.urlContext
 				})
 			});

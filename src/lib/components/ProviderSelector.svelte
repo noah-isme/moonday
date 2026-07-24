@@ -5,11 +5,16 @@
 	let activeProvider = $derived(settingsStore.provider);
 	let activeModel = $derived(settingsStore.model);
 
-	function select(provider: 'deepseek' | 'claude' | 'groq') {
+	function select(provider: 'deepseek' | 'claude' | 'groq' | 'kiwi') {
 		const changed = settingsStore.provider !== provider;
 		settingsStore.setProvider(provider);
 		if (changed) {
-			const name = provider === 'groq' ? 'Groq' : provider[0].toUpperCase() + provider.slice(1);
+			const name =
+				provider === 'groq'
+					? 'Groq'
+					: provider === 'kiwi'
+						? 'Kiwi LLM'
+						: provider[0].toUpperCase() + provider.slice(1);
 			uiStore.setNotice(`${name} selected for new replies.`, 'info');
 		}
 	}
@@ -19,7 +24,7 @@
 	<p class="block text-xs font-semibold text-slate-gray uppercase tracking-wider mb-2 select-none">
 		AI Inference Provider
 	</p>
-	<div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+	<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 		<!-- DeepSeek Provider Selection Button -->
 		<button
 			type="button"
@@ -74,6 +79,26 @@
 			{#if activeProvider === 'groq'}
 				<span
 					class="mt-2 text-[8px] font-mono text-moon-yellow bg-moon-yellow/10 px-1.5 py-0.5 rounded border border-moon-yellow/20 truncate max-w-full"
+				>
+					{activeModel}
+				</span>
+			{/if}
+		</button>
+
+		<!-- Kiwi LLM multimodal provider -->
+		<button
+			type="button"
+			onclick={() => select('kiwi')}
+			class="flex w-full cursor-pointer flex-col items-center justify-center rounded-2xl border bg-soft-dark-blue/60 p-3 text-center transition-all duration-300 select-none hover:bg-soft-dark-blue {activeProvider ===
+			'kiwi'
+				? 'border-cyan-glow ring-1 ring-cyan-glow'
+				: 'border-slate-gray/10'}"
+		>
+			<span class="w-full truncate font-sans text-xs font-bold text-soft-white">Kiwi LLM</span>
+			<span class="mt-1 text-[9px] text-slate-gray">Text · image · video</span>
+			{#if activeProvider === 'kiwi'}
+				<span
+					class="mt-2 max-w-full truncate rounded border border-cyan-glow/20 bg-cyan-glow/10 px-1.5 py-0.5 font-mono text-[8px] text-cyan-glow"
 				>
 					{activeModel}
 				</span>

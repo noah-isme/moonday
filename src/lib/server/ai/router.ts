@@ -2,6 +2,7 @@ import { env } from '$env/dynamic/private';
 import { ClaudeProvider } from './providers/claude';
 import { DeepSeekProvider } from './providers/deepseek';
 import { GroqProvider } from './providers/groq';
+import { KiwiProvider, DEFAULT_KIWI_MODEL } from './providers/kiwi';
 import type {
 	AIProvider,
 	AIProviderName,
@@ -23,7 +24,8 @@ export class AIRouter {
 		this.providers = {
 			claude: new ClaudeProvider(),
 			deepseek: new DeepSeekProvider(),
-			groq: new GroqProvider()
+			groq: new GroqProvider(),
+			kiwi: new KiwiProvider()
 		};
 
 		this.routes = {
@@ -63,17 +65,23 @@ export class AIRouter {
 		const hasDeepseekKey = !!env.DEEPSEEK_API_KEY;
 		const hasClaudeKey = !!env.ANTHROPIC_API_KEY;
 		const hasGroqKey = !!process.env.GROQ_API_KEY || !!env.GROQ_API_KEY;
+		const hasKiwiKey = !!(
+			process.env.KIWI_API_KEY ||
+			env.KIWI_API_KEY ||
+			process.env.KIWILLM_API_KEY ||
+			env.KIWILLM_API_KEY
+		);
 
 		const isAvailable = (name: AIProviderName) => {
 			if (name === 'deepseek') return hasDeepseekKey;
 			if (name === 'claude') return hasClaudeKey;
 			if (name === 'groq') return hasGroqKey;
+			if (name === 'kiwi') return hasKiwiKey;
 			return false;
 		};
 
 		if (!isAvailable(providerName)) {
-			// Find first available provider in preferred order: groq, deepseek, claude
-			const order: AIProviderName[] = ['groq', 'deepseek', 'claude'];
+			const order: AIProviderName[] = ['groq', 'kiwi', 'deepseek', 'claude'];
 			const fallback = order.find(isAvailable);
 			if (fallback) {
 				providerName = fallback;
@@ -86,15 +94,21 @@ export class AIRouter {
 	isProviderAvailable(name: AIProviderName): boolean {
 		if (name === 'deepseek') return !!env.DEEPSEEK_API_KEY;
 		if (name === 'claude') return !!env.ANTHROPIC_API_KEY;
-		return !!(process.env.GROQ_API_KEY || env.GROQ_API_KEY);
+		if (name === 'groq') return !!(process.env.GROQ_API_KEY || env.GROQ_API_KEY);
+		return !!(
+			process.env.KIWI_API_KEY ||
+			env.KIWI_API_KEY ||
+			process.env.KIWILLM_API_KEY ||
+			env.KIWILLM_API_KEY
+		);
 	}
 
 	private fallbackCandidates(taskType: RoutingTaskType, requestedProvider?: AIProviderName) {
 		const routeProvider = this.route(taskType).provider;
 		const configuredDefault = env.DEFAULT_AI_PROVIDER as AIProviderName | undefined;
 		const preferred = requestedProvider || configuredDefault || routeProvider;
-		const available = (['groq', 'deepseek', 'claude'] as AIProviderName[]).filter((provider) =>
-			this.isProviderAvailable(provider)
+		const available = (['groq', 'kiwi', 'deepseek', 'claude'] as AIProviderName[]).filter(
+			(provider) => this.isProviderAvailable(provider)
 		);
 
 		// Keep the routed provider as a final candidate in test/local environments
@@ -113,6 +127,7 @@ export class AIRouter {
 		if (provider === 'deepseek') {
 			return (env.DEFAULT_AI_PROVIDER === 'deepseek' && env.DEFAULT_AI_MODEL) || 'deepseek-chat';
 		}
+		if (provider === 'kiwi') return env.KIWI_MODEL || DEFAULT_KIWI_MODEL;
 		return env.CLAUDE_MODEL || 'claude-3-5-sonnet-latest';
 	}
 
@@ -148,6 +163,7 @@ export class AIRouter {
 
 		for (const providerName of candidates) {
 			if (
+				providerName !== options.provider &&
 				!this.isProviderAvailable(providerName) &&
 				candidates.some((candidate) => this.isProviderAvailable(candidate))
 			) {

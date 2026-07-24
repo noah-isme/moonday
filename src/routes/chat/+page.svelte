@@ -12,7 +12,7 @@
 	import ProviderSelector from '$lib/components/ProviderSelector.svelte';
 	import CoViewerComposer from '$lib/components/CoViewerComposer.svelte';
 	import type { CoViewerMode } from '$lib/types/co-viewer';
-	import type { ImageAttachment, UrlContext } from '$lib/types/multimodal';
+	import type { ImageAttachment, UrlContext, VideoAttachment } from '$lib/types/multimodal';
 	import MultimodalContextComposer from '$lib/components/MultimodalContextComposer.svelte';
 	import ConversationHistory from '$lib/components/ConversationHistory.svelte';
 	import AvatarMoon from '$lib/components/AvatarMoon.svelte';
@@ -159,15 +159,19 @@
 
 	async function handleMultimodalContext(context: {
 		images: ImageAttachment[];
+		videos: VideoAttachment[];
 		urlContext?: UrlContext;
 	}) {
 		multimodalOpen = false;
-		const description = context.images.length
-			? `I shared ${context.images.length === 1 ? 'an image' : `${context.images.length} images`} for context.`
-			: 'I shared a link preview for context.';
+		const description = context.videos.length
+			? 'I shared a video for context.'
+			: context.images.length
+				? `I shared ${context.images.length === 1 ? 'an image' : `${context.images.length} images`} for context.`
+				: 'I shared a link preview for context.';
 		await chatStore.sendMessage(description, {
 			doNotRemember: true,
 			images: context.images,
+			videos: context.videos,
 			urlContext: context.urlContext
 		});
 	}

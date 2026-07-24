@@ -134,6 +134,25 @@ describe('AI Router Routing Rules', () => {
 		vi.restoreAllMocks();
 	});
 
+	it('should route to Kiwi LLM with its multimodal Qwen model when explicitly selected', async () => {
+		const customRouter = new AIRouter();
+		const mockResult = {
+			content: 'Mocked Kiwi reply',
+			provider: 'kiwi' as const,
+			model: 'Qwen3.6-35B-A3B'
+		};
+		vi.spyOn(customRouter['providers'].kiwi, 'generateChat').mockResolvedValue(mockResult);
+
+		const result = await customRouter.generateChat('daily_chat', {
+			provider: 'kiwi',
+			messages: [{ role: 'user', content: 'test' }],
+			stream: false
+		});
+
+		expect(result).toEqual(mockResult);
+		vi.restoreAllMocks();
+	});
+
 	it('should retry with another available provider after a transient provider failure', async () => {
 		const customRouter = new AIRouter({
 			daily_chat: { provider: 'deepseek', model: 'deepseek-chat' }

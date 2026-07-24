@@ -1,4 +1,4 @@
-export type AIProviderName = 'deepseek' | 'claude' | 'groq';
+export type AIProviderName = 'deepseek' | 'claude' | 'groq' | 'kiwi';
 
 export type ChatMessage = {
 	role: 'system' | 'user' | 'assistant' | 'tool';
@@ -8,6 +8,10 @@ export type ChatMessage = {
 	tool_calls?: unknown[];
 	images?: Array<{
 		mediaType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
+		data: string;
+	}>;
+	videos?: Array<{
+		mediaType: 'video/mp4' | 'video/webm' | 'video/quicktime';
 		data: string;
 	}>;
 };
