@@ -87,7 +87,7 @@
 		}
 	}
 
-	function handleDelete(id: string) {
+	async function handleDelete(id: string) {
 		const memory = memoryStore.list.find((item) => item.id === id);
 		if (!memory) return;
 		if (
@@ -95,7 +95,10 @@
 				'Are you sure you want to delete this memory? MOONDAY will forget this context in future conversations.'
 			)
 		) {
-			memoryStore.deleteMemory(id);
+			// Only offer Undo once the deletion has actually persisted. A failed delete
+			// restores the memory, and undoing that would save a second copy of it.
+			const deleted = await memoryStore.deleteMemory(id);
+			if (!deleted) return;
 			recentlyDeleted = memory;
 			if (undoTimer) clearTimeout(undoTimer);
 			undoTimer = setTimeout(() => {
