@@ -8,3 +8,10 @@ bun.lockb
 # Miscellaneous
 /static/
 /drizzle/
+
+# Local agent tooling, not part of the project source
+/.qwen/
+/.codex/
+/.agents/
+/playwright-report/
+/test-results/

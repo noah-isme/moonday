@@ -76,13 +76,27 @@ describe('AI Router Routing Rules', () => {
 
 	it('should use an available routed provider when the default provider is missing or unconfigured', async () => {
 		const customRouter = new AIRouter();
+		const mutableEnv = env as unknown as Record<string, string | undefined>;
 		const originalProvider = env.DEFAULT_AI_PROVIDER;
-		const originalGroq = env.GROQ_API_KEY;
-		const originalProcessGroq = process.env.GROQ_API_KEY;
+
+		// Availability is read from whichever keys happen to be present, so every
+		// provider ahead of deepseek in the fallback order has to be cleared. Leaving
+		// one set makes the router pick an unmocked provider and issue a real,
+		// billable API call — which is what happened when kiwi was added to the chain.
+		const cleared = [
+			'GROQ_API_KEY',
+			'KIWI_API_KEY',
+			'KIWILLM_API_KEY',
+			'ANTHROPIC_API_KEY'
+		] as const;
+		const originalEnv = Object.fromEntries(cleared.map((key) => [key, mutableEnv[key]]));
+		const originalProcessEnv = Object.fromEntries(cleared.map((key) => [key, process.env[key]]));
 
 		try {
-			(env as unknown as Record<string, string | undefined>).GROQ_API_KEY = '';
-			process.env.GROQ_API_KEY = '';
+			for (const key of cleared) {
+				mutableEnv[key] = '';
+				process.env[key] = '';
+			}
 			// Mock provider as unspecified (undefined)
 			(env as unknown as Record<string, string | undefined>).DEFAULT_AI_PROVIDER = undefined;
 
@@ -108,9 +122,11 @@ describe('AI Router Routing Rules', () => {
 			});
 			expect(result2).toEqual(mockResult);
 		} finally {
-			(env as unknown as Record<string, string | undefined>).DEFAULT_AI_PROVIDER = originalProvider;
-			(env as unknown as Record<string, string | undefined>).GROQ_API_KEY = originalGroq;
-			process.env.GROQ_API_KEY = originalProcessGroq;
+			mutableEnv.DEFAULT_AI_PROVIDER = originalProvider;
+			for (const key of cleared) {
+				mutableEnv[key] = originalEnv[key];
+				process.env[key] = originalProcessEnv[key];
+			}
 			vi.restoreAllMocks();
 		}
 	});
