@@ -1,9 +1,15 @@
 <script lang="ts">
 	import './layout.css';
 	import favicon from '$lib/assets/favicon.svg';
+	// The webfonts are only referenced from inside layout.css, so the browser cannot
+	// discover them until that render-blocking stylesheet has downloaded and parsed.
+	// Importing the URLs here lets us preload them in parallel with the CSS; going
+	// through Vite keeps the content hash correct across builds.
+	import soraLatin from '@fontsource-variable/sora/files/sora-latin-wght-normal.woff2?url';
+	import nunitoSansLatin from '@fontsource-variable/nunito-sans/files/nunito-sans-latin-wght-normal.woff2?url';
 	import AvatarMoon from '$lib/components/AvatarMoon.svelte';
 	import { characterStore } from '$lib/stores/character.svelte';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { uiStore } from '$lib/stores/ui.svelte';
 	import { resolveRoute } from '$app/paths';
 	import {
@@ -50,16 +56,37 @@
 
 	// Extract active pathname helper
 	let currentPath = $derived(page.url.pathname);
+
+	// Where we are heading, if a navigation is in flight. Routes with a server load
+	// (currently /settings) can take a moment, and without this the whole shell just
+	// sits there looking frozen.
+	let pendingPath = $derived(navigating.to?.url.pathname ?? null);
+
+	// Highlight the destination immediately, but leave aria-current on the page that
+	// is actually rendered so assistive tech is not told we have arrived early.
+	let highlightPath = $derived(pendingPath ?? currentPath);
+
+	function matchesRoute(path: string, href: string) {
+		return path === href || (href !== '/' && path.startsWith(href));
+	}
 </script>
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
+	<!-- crossorigin is required even same-origin: fonts are fetched in CORS mode, and
+	     a mismatch here makes the browser ignore the preload and download twice. -->
+	<link rel="preload" href={soraLatin} as="font" type="font/woff2" crossorigin="anonymous" />
+	<link rel="preload" href={nunitoSansLatin} as="font" type="font/woff2" crossorigin="anonymous" />
 	<title>MOONDAY - AI Emotional Companion</title>
 </svelte:head>
 
 <div
 	class="app-shell relative flex h-screen flex-col overflow-hidden bg-deep-navy text-soft-white antialiased md:flex-row"
 >
+	{#if navigating.to}
+		<div class="nav-progress" role="status" aria-label="Loading page"></div>
+	{/if}
+
 	<!-- Left Sidebar (Desktop) -->
 	<aside
 		class="relative z-10 hidden w-[220px] flex-shrink-0 flex-col border-r border-cyan-glow/10 bg-[#081f1e]/82 p-5 backdrop-blur-xl select-none md:flex"
@@ -99,12 +126,12 @@
 		<!-- Navigation Menu -->
 		<nav class="flex-1 space-y-1.5 mt-3">
 			{#each navItems as item (item.href)}
-				{@const isActive =
-					currentPath === item.href || (item.href !== '/' && currentPath.startsWith(item.href))}
+				{@const isActive = matchesRoute(currentPath, item.href)}
+				{@const isHighlighted = matchesRoute(highlightPath, item.href)}
 				<a
 					href={resolveRoute(item.href)}
 					aria-current={isActive ? 'page' : undefined}
-					class="group flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all duration-300 {isActive
+					class="group flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all duration-300 {isHighlighted
 						? 'border border-cyan-glow/20 bg-cyan-glow/12 text-cyan-glow shadow-[0_0_24px_rgba(103,230,210,0.08)]'
 						: 'border border-transparent text-pale-silver hover:bg-white/5 hover:text-soft-white'}"
 				>
@@ -190,15 +217,15 @@
 		class="fixed right-0 bottom-0 left-0 z-40 flex h-[calc(4rem+env(safe-area-inset-bottom))] items-center justify-around border-t border-cyan-glow/10 bg-[#081f1e]/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl select-none md:hidden"
 	>
 		{#each navItems as item (item.href)}
-			{@const isActive =
-				currentPath === item.href || (item.href !== '/' && currentPath.startsWith(item.href))}
+			{@const isActive = matchesRoute(currentPath, item.href)}
+			{@const isHighlighted = matchesRoute(highlightPath, item.href)}
 			<a
 				href={resolveRoute(item.href)}
 				aria-current={isActive ? 'page' : undefined}
 				class="flex h-12 w-14 flex-col items-center justify-center rounded-xl text-xs transition-all duration-300"
-				class:text-cyan-glow={isActive}
-				class:font-bold={isActive}
-				class:text-slate-gray={!isActive}
+				class:text-cyan-glow={isHighlighted}
+				class:font-bold={isHighlighted}
+				class:text-slate-gray={!isHighlighted}
 			>
 				<item.Icon size={20} strokeWidth={2} class="mb-0.5" aria-hidden="true" />
 				<span>{item.label}</span>
@@ -206,3 +233,34 @@
 		{/each}
 	</nav>
 </div>
+
+<style>
+	.nav-progress {
+		position: fixed;
+		inset-inline: 0;
+		top: 0;
+		z-index: 60;
+		height: 2px;
+		background: linear-gradient(90deg, transparent, var(--color-cyan-glow), transparent);
+		animation: nav-progress-sweep 1.1s ease-in-out infinite;
+	}
+
+	@keyframes nav-progress-sweep {
+		from {
+			transform: translateX(-100%);
+		}
+		to {
+			transform: translateX(100%);
+		}
+	}
+
+	/* The global reduced-motion block only clamps duration, which would leave this
+	   invisible. Show a steady bar instead of a sweeping one. */
+	@media (prefers-reduced-motion: reduce) {
+		.nav-progress {
+			animation: none;
+			background: var(--color-cyan-glow);
+			opacity: 0.75;
+		}
+	}
+</style>
