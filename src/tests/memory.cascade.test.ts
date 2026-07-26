@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { databaseAvailable } from './helpers/database';
 import type { RequestEvent } from '@sveltejs/kit';
 import { db, client } from '../lib/server/db/client';
 import {
@@ -34,7 +35,7 @@ function createMockEvent(request: Request): RequestEvent<Record<string, string>,
 	} as unknown as RequestEvent<Record<string, string>, '/api/chat'>;
 }
 
-describe('Memory Cascade and Truncation Sweeper Tests', () => {
+describe.skipIf(!databaseAvailable)('Memory Cascade and Truncation Sweeper Tests', () => {
 	let testUserId: string;
 	let testConversationId: string;
 	let testCharacterId: string;

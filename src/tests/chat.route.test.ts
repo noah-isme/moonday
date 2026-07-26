@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { databaseAvailable } from './helpers/database';
 import type { RequestEvent } from '@sveltejs/kit';
 import { POST as chatPOST } from '../routes/api/chat/+server';
 import { POST as moodPOST } from '../routes/api/mood/+server';
@@ -66,7 +67,7 @@ function createMockReflectionEvent(
 	} as unknown as RequestEvent<Record<string, string>, '/api/reflections'>;
 }
 
-describe('API Route Validation & Security', () => {
+describe.skipIf(!databaseAvailable)('API Route Validation & Security', () => {
 	beforeAll(async () => {
 		// Clean up any test users
 		await db.delete(users).where(eq(users.displayName, 'Local User'));

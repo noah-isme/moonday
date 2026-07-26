@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { databaseAvailable } from './helpers/database';
 import type { RequestEvent } from '@sveltejs/kit';
 import { DeepSeekProvider } from '../lib/server/ai/providers/deepseek';
 import { ClaudeProvider } from '../lib/server/ai/providers/claude';
@@ -260,7 +261,7 @@ describe('AI Streaming Providers', () => {
 	});
 });
 
-describe('SvelteKit POST /api/chat SSE endpoint', () => {
+describe.skipIf(!databaseAvailable)('SvelteKit POST /api/chat SSE endpoint', () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});

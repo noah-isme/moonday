@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { databaseAvailable } from './helpers/database';
 import { db, client } from '../lib/server/db/client';
 import { users } from '../lib/server/db/schema';
 import { eq } from 'drizzle-orm';
@@ -6,7 +7,7 @@ import { saveMemory, clearAllLocalData } from '../lib/server/memory/save';
 import { retrieveMemories } from '../lib/server/memory/retrieve';
 import { embeddingService } from '../lib/server/ai/embeddings';
 
-describe('Hybrid Memory Retrieve Engine', () => {
+describe.skipIf(!databaseAvailable)('Hybrid Memory Retrieve Engine', () => {
 	let testUserId: string;
 
 	beforeAll(async () => {

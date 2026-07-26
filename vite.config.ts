@@ -41,7 +41,10 @@ export default defineConfig({
 					include: ['src/**/*.{test,spec}.{js,ts}'],
 					exclude: ['src/**/*.svelte.{test,spec}.{js,ts}'],
 					fileParallelism: false,
-					maxWorkers: 1
+					maxWorkers: 1,
+					// Emits a single notice when Postgres is unreachable, so skipped
+					// database suites are not mistaken for a clean run.
+					globalSetup: ['./src/tests/helpers/global-setup.ts']
 				}
 			}
 		]

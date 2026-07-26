@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { databaseAvailable } from './helpers/database';
 import type { RequestEvent } from '@sveltejs/kit';
 import { DELETE, PATCH } from '../routes/api/conversations/[id]/+server';
 import { refreshConversationSummary } from '../lib/server/conversations/summary';
@@ -28,7 +29,7 @@ function createMockConversationEvent(
 	} as unknown as RequestEvent<{ id: string }, '/api/conversations/[id]'>;
 }
 
-describe('conversation lifecycle routes', () => {
+describe.skipIf(!databaseAvailable)('conversation lifecycle routes', () => {
 	let userId: string;
 	let conversationId: string;
 

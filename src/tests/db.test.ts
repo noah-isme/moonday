@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { databaseAvailable } from './helpers/database';
 import { db, client } from '../lib/server/db/client';
 import { users } from '../lib/server/db/schema';
 import {
@@ -34,7 +35,7 @@ import {
 } from '../lib/server/db/queries/characters';
 import { eq } from 'drizzle-orm';
 
-describe('Database and Schema Operations', () => {
+describe.skipIf(!databaseAvailable)('Database and Schema Operations', () => {
 	let testUserId: string;
 	let testConversationId: string;
 	let testCharacterId: string;

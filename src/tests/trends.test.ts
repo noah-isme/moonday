@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { databaseAvailable } from './helpers/database';
 import type { RequestEvent } from '@sveltejs/kit';
 import { GET as trendsGET } from '../routes/api/journal/trends/+server';
 import { db, client } from '../lib/server/db/client';
@@ -38,7 +39,7 @@ async function getOrCreateDefaultUser() {
 	return user;
 }
 
-describe('Journal Trends API Route Chronological Check', () => {
+describe.skipIf(!databaseAvailable)('Journal Trends API Route Chronological Check', () => {
 	beforeAll(async () => {
 		// Clean up any test users
 		await db.delete(users).where(eq(users.displayName, 'Local User'));

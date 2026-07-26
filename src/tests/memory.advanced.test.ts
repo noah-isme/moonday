@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { databaseAvailable } from './helpers/database';
 import { isSensitiveContent } from '../lib/server/memory/extract';
 import { saveMemory, deleteMemory, clearAllLocalData } from '../lib/server/memory/save';
 import { embeddingService } from '../lib/server/ai/embeddings';
@@ -7,7 +8,7 @@ import { users, conversations, moodLogs, dailyReflections } from '../lib/server/
 import { eq } from 'drizzle-orm';
 import { getMemoryById, getMemoriesByUserId } from '../lib/server/db/queries/memories';
 
-describe('Advanced Memory Engine Features', () => {
+describe.skipIf(!databaseAvailable)('Advanced Memory Engine Features', () => {
 	let testUserId: string;
 
 	beforeAll(async () => {
