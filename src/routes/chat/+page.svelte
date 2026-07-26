@@ -72,14 +72,37 @@
 		return hour >= 17;
 	}
 
+	// How close to the bottom still counts as "following along".
+	const STICK_TO_BOTTOM_PX = 80;
+
+	// Deliberately not $state: this is read inside the scroll effect below, and
+	// making it reactive would re-run that effect every time the reader scrolls.
+	let stickToBottom = true;
+
+	function isNearBottom() {
+		if (!scrollContainer) return true;
+		return (
+			scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight <
+			STICK_TO_BOTTOM_PX
+		);
+	}
+
+	function handleMessagesScroll() {
+		stickToBottom = isNearBottom();
+	}
+
 	// Auto-scroll to bottom of chat
 	async function scrollToBottom(behavior: 'auto' | 'smooth' = 'smooth') {
 		await tick();
 		if (scrollContainer) {
+			// The JS `behavior` option overrides the CSS scroll-behavior that the
+			// reduced-motion block resets, so honour the preference explicitly.
+			const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 			scrollContainer.scrollTo({
 				top: scrollContainer.scrollHeight,
-				behavior
+				behavior: reduceMotion ? 'auto' : behavior
 			});
+			stickToBottom = true;
 		}
 	}
 
@@ -87,8 +110,19 @@
 	$effect(() => {
 		const lastContent = messages[messages.length - 1]?.content;
 		if (messages.length > 0 || chatStore.isThinking || chatStore.isStreaming || lastContent) {
-			scrollToBottom('smooth');
+			// Never yank someone back who has scrolled up to re-read an earlier reply.
+			if (!stickToBottom) return;
+			// Instant while streaming: starting a fresh smooth animation on every frame
+			// makes each one interrupt the last, which is what reads as scroll jank.
+			scrollToBottom(chatStore.isStreaming ? 'auto' : 'smooth');
 		}
+	});
+
+	// Webfonts land after the first paint and change line metrics, so the list can
+	// grow past the position the initial auto-scroll aimed at. Re-pin once they are
+	// applied, otherwise a slow font load leaves the newest message short of the bottom.
+	$effect(() => {
+		document.fonts?.ready.then(() => scrollToBottom('auto'));
 	});
 
 	// Speak only a completed assistant response. Streaming first adds an empty shell, so counting
@@ -139,6 +173,9 @@
 	});
 
 	async function handleSend(text: string) {
+		// Sending is an explicit request to see what comes back, so re-pin even if
+		// the reader had scrolled up while composing.
+		stickToBottom = true;
 		voiceStore.stopSpeaking(); // Stop speaking user's current speech if they type/send new message
 		const doNotRemember = doNotRememberNextMessage;
 		doNotRememberNextMessage = false;
@@ -459,6 +496,7 @@
 		<!-- Scrollable Messages Container -->
 		<div
 			bind:this={scrollContainer}
+			onscroll={handleMessagesScroll}
 			class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1 scroll-smooth"
 		>
 			{#if showDailyContinuity}

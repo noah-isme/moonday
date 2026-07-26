@@ -62,6 +62,50 @@ export interface ConversationArtifacts {
 	actionItems: string[];
 }
 
+/**
+ * Coalesce streamed tokens into at most one state write per animation frame.
+ *
+ * Tokens arrive far faster than the screen repaints. Applying each one directly
+ * re-renders the message bubble hundreds of times per reply and re-parses its
+ * markdown from scratch on every update, which is quadratic in reply length.
+ */
+function createTokenBatcher(apply: (text: string) => void) {
+	let pending = '';
+	let handle: number | null = null;
+
+	const flush = () => {
+		handle = null;
+		if (!pending) return;
+		const text = pending;
+		pending = '';
+		apply(text);
+	};
+
+	return {
+		push(text: string) {
+			pending += text;
+			if (handle !== null) return;
+			if (typeof requestAnimationFrame === 'function') {
+				handle = requestAnimationFrame(flush);
+			} else {
+				flush();
+			}
+		},
+		/**
+		 * Apply anything buffered right now. Must run before the local message ID is
+		 * swapped for the server one, otherwise a late frame writes to an ID that no
+		 * longer exists and the tail of the reply is silently dropped.
+		 */
+		flushNow() {
+			if (handle !== null && typeof cancelAnimationFrame === 'function') {
+				cancelAnimationFrame(handle);
+			}
+			handle = null;
+			flush();
+		}
+	};
+}
+
 export class ChatStore {
 	conversations = $state<Conversation[]>([]);
 	activeId = $state<string | null>(null);
@@ -440,6 +484,17 @@ export class ChatStore {
 				}
 			};
 
+			const tokenBatcher = createTokenBatcher((text) => {
+				const msgs = this.messages[this.activeId!] || [];
+				const msg = msgs.find((m) => m.id === assistantMsgId);
+				const updates: Partial<ChatMessage> = { content: (msg ? msg.content : '') + text };
+				if (msg?.status) {
+					updates.status = undefined;
+				}
+				updateMessage(updates);
+				uiStore.setMoonState('speaking');
+			});
+
 			const decoder = new TextDecoder();
 			let buffer = '';
 
@@ -479,16 +534,9 @@ export class ChatStore {
 								} else if (data.type === 'status') {
 									updateMessage({ status: data.message });
 								} else if (data.type === 'token') {
-									const currentMsgs = this.messages[this.activeId!] || [];
-									const msg = currentMsgs.find((m) => m.id === assistantMsgId);
-									const currentContent = msg ? msg.content : '';
-									const updates: Partial<ChatMessage> = { content: currentContent + data.content };
-									if (msg?.status) {
-										updates.status = undefined;
-									}
-									updateMessage(updates);
-									uiStore.setMoonState('speaking');
+									tokenBatcher.push(data.content);
 								} else if (data.type === 'done') {
+									tokenBatcher.flushNow();
 									const currentMsgs = this.messages[this.activeId!] || [];
 									const msg = currentMsgs.find((m) => m.id === assistantMsgId);
 									const finalEmotionLabel = msg?.emotionLabel;
@@ -527,6 +575,8 @@ export class ChatStore {
 					}
 				}
 
+				tokenBatcher.flushNow();
+
 				if (buffer && buffer.startsWith('data: ')) {
 					const jsonStr = buffer.slice(6);
 					try {
@@ -542,6 +592,7 @@ export class ChatStore {
 					}
 				}
 			} finally {
+				tokenBatcher.flushNow();
 				reader.releaseLock();
 				this.isStreaming = false;
 			}
@@ -631,6 +682,17 @@ export class ChatStore {
 				}
 			};
 
+			const tokenBatcher = createTokenBatcher((text) => {
+				const msgs = this.messages[this.activeId!] || [];
+				const msg = msgs.find((m) => m.id === assistantMsgId);
+				const updates: Partial<ChatMessage> = { content: (msg ? msg.content : '') + text };
+				if (msg?.status) {
+					updates.status = undefined;
+				}
+				updateMessage(updates);
+				uiStore.setMoonState('speaking');
+			});
+
 			const decoder = new TextDecoder();
 			let buffer = '';
 
@@ -668,16 +730,9 @@ export class ChatStore {
 								} else if (data.type === 'status') {
 									updateMessage({ status: data.message });
 								} else if (data.type === 'token') {
-									const msgs = this.messages[this.activeId!] || [];
-									const msg = msgs.find((m) => m.id === assistantMsgId);
-									const currentContent = msg ? msg.content : '';
-									const updates: Partial<ChatMessage> = { content: currentContent + data.content };
-									if (msg?.status) {
-										updates.status = undefined;
-									}
-									updateMessage(updates);
-									uiStore.setMoonState('speaking');
+									tokenBatcher.push(data.content);
 								} else if (data.type === 'done') {
+									tokenBatcher.flushNow();
 									const msgs = this.messages[conversationId] || [];
 									const msg = msgs.find((m) => m.id === assistantMsgId);
 									const finalEmotionLabel = msg?.emotionLabel;
@@ -705,6 +760,8 @@ export class ChatStore {
 					}
 				}
 
+				tokenBatcher.flushNow();
+
 				if (buffer && buffer.startsWith('data: ')) {
 					const jsonStr = buffer.slice(6);
 					try {
@@ -720,6 +777,7 @@ export class ChatStore {
 					}
 				}
 			} finally {
+				tokenBatcher.flushNow();
 				reader.releaseLock();
 				this.isStreaming = false;
 			}
@@ -831,6 +889,17 @@ export class ChatStore {
 
 			updateMessage({ content: '', emotionLabel: undefined, moodScore: undefined });
 
+			const tokenBatcher = createTokenBatcher((text) => {
+				const msgs = this.messages[this.activeId!] || [];
+				const msg = msgs.find((m) => m.id === assistantMsgId);
+				const updates: Partial<ChatMessage> = { content: (msg ? msg.content : '') + text };
+				if (msg?.status) {
+					updates.status = undefined;
+				}
+				updateMessage(updates);
+				uiStore.setMoonState('speaking');
+			});
+
 			const decoder = new TextDecoder();
 			let buffer = '';
 
@@ -868,16 +937,9 @@ export class ChatStore {
 								} else if (data.type === 'status') {
 									updateMessage({ status: data.message });
 								} else if (data.type === 'token') {
-									const msgs = this.messages[this.activeId!] || [];
-									const msg = msgs.find((m) => m.id === assistantMsgId);
-									const currentContent = msg ? msg.content : '';
-									const updates: Partial<ChatMessage> = { content: currentContent + data.content };
-									if (msg?.status) {
-										updates.status = undefined;
-									}
-									updateMessage(updates);
-									uiStore.setMoonState('speaking');
+									tokenBatcher.push(data.content);
 								} else if (data.type === 'done') {
+									tokenBatcher.flushNow();
 									const msgs = this.messages[conversationId] || [];
 									const msg = msgs.find((m) => m.id === assistantMsgId);
 									const finalEmotionLabel = msg?.emotionLabel;
@@ -905,6 +967,8 @@ export class ChatStore {
 					}
 				}
 
+				tokenBatcher.flushNow();
+
 				if (buffer && buffer.startsWith('data: ')) {
 					const jsonStr = buffer.slice(6);
 					try {
@@ -920,6 +984,7 @@ export class ChatStore {
 					}
 				}
 			} finally {
+				tokenBatcher.flushNow();
 				reader.releaseLock();
 				this.isStreaming = false;
 			}

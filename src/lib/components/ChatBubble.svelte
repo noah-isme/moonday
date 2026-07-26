@@ -114,9 +114,15 @@
 		return MOODS.find((m) => m.label === message.emotionLabel) || null;
 	});
 
-	// Parse Markdown content for assistant replies
+	// True only for the reply currently being streamed into.
+	const isStreamingThis = $derived(isLastAssistant && chatStore.isStreaming);
+
+	// Parse Markdown content for assistant replies.
+	// Skipped while tokens are still arriving: re-parsing the whole reply on every
+	// update is quadratic, and {@html} rebuilds the bubble's DOM each time, which
+	// also breaks any text the reader is trying to select mid-reply.
 	const parsedContent = $derived.by(() => {
-		if (message.role === 'assistant') {
+		if (message.role === 'assistant' && !isStreamingThis) {
 			try {
 				return marked.parse(message.content) as string;
 			} catch {
@@ -183,8 +189,12 @@
 				>
 					{#if message.role === 'assistant'}
 						<div class="markdown-content">
-							<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-							{@html parsedContent}
+							{#if isStreamingThis}
+								<p class="whitespace-pre-wrap">{message.content}</p>
+							{:else}
+								<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+								{@html parsedContent}
+							{/if}
 						</div>
 					{:else if isEditing}
 						<div class="flex min-w-[200px] flex-col gap-3 md:min-w-[300px]">
