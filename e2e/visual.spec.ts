@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
 const fixedMoodLogs = [
 	{
@@ -192,6 +192,38 @@ const fixedSettings = {
 	speechLanguage: 'id-ID'
 };
 
+/**
+ * Navigate and wait until the page is visually stable.
+ *
+ * Fonts must be awaited on the page being screenshotted, not on an earlier one:
+ * webfont metrics change layout, and the chat list auto-scrolls on mount, so a
+ * late reflow leaves the scroll container a few pixels off its resting position.
+ */
+async function gotoStable(page: Page, path: string) {
+	await page.goto(path);
+	await page.waitForLoadState('networkidle');
+	// document.fonts.ready resolves to a FontFaceSet, which is not serializable.
+	await page.evaluate(() => document.fonts.ready.then(() => {}));
+	await page.evaluate(async () => {
+		const scrollTops = () =>
+			[...document.querySelectorAll('*')]
+				.filter((node) => node.scrollHeight > node.clientHeight + 4)
+				.map((node) => node.scrollTop);
+
+		let previous = scrollTops();
+		let stableFrames = 0;
+		// Bail out after ~2s so a perpetual animation cannot hang the run.
+		for (let frame = 0; frame < 120 && stableFrames < 3; frame++) {
+			await new Promise((resolve) => requestAnimationFrame(resolve));
+			const current = scrollTops();
+			const unchanged =
+				current.length === previous.length && current.every((v, i) => v === previous[i]);
+			stableFrames = unchanged ? stableFrames + 1 : 0;
+			previous = current;
+		}
+	});
+}
+
 test.describe('MOONDAY Visual Regression Tests', () => {
 	let pageErrors: Error[] = [];
 
@@ -270,10 +302,6 @@ test.describe('MOONDAY Visual Regression Tests', () => {
 				body: JSON.stringify(fixedSettings)
 			})
 		);
-
-		// Wait for web page network and fonts to settle
-		await page.goto('/');
-		await page.evaluate(() => document.fonts.ready);
 	});
 
 	test.afterEach(() => {
@@ -281,32 +309,27 @@ test.describe('MOONDAY Visual Regression Tests', () => {
 	});
 
 	test('Home page matches visual snapshot', async ({ page }) => {
-		await page.goto('/');
-		await page.waitForLoadState('networkidle');
+		await gotoStable(page, '/');
 		await expect(page).toHaveScreenshot('home-page.png', { fullPage: true });
 	});
 
 	test('Chat page matches visual snapshot', async ({ page }) => {
-		await page.goto('/chat');
-		await page.waitForLoadState('networkidle');
+		await gotoStable(page, '/chat');
 		await expect(page).toHaveScreenshot('chat-page.png', { fullPage: true });
 	});
 
 	test('Journal page matches visual snapshot', async ({ page }) => {
-		await page.goto('/journal');
-		await page.waitForLoadState('networkidle');
+		await gotoStable(page, '/journal');
 		await expect(page).toHaveScreenshot('journal-page.png', { fullPage: true });
 	});
 
 	test('Memories page matches visual snapshot', async ({ page }) => {
-		await page.goto('/memories');
-		await page.waitForLoadState('networkidle');
+		await gotoStable(page, '/memories');
 		await expect(page).toHaveScreenshot('memories-page.png', { fullPage: true });
 	});
 
 	test('Settings page matches visual snapshot', async ({ page }) => {
-		await page.goto('/settings');
-		await page.waitForLoadState('networkidle');
+		await gotoStable(page, '/settings');
 		await expect(page).toHaveScreenshot('settings-page.png', { fullPage: true });
 	});
 });

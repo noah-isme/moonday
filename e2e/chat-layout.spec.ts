@@ -55,7 +55,7 @@ test('wide chat prioritizes the active conversation and keeps controls accessibl
 	await page.goto('/chat');
 
 	const desktopHistory = page.locator('aside[aria-label="Conversation history"]').first();
-	await expect(desktopHistory.getByText('Recent conversations')).toBeVisible();
+	await expect(desktopHistory.getByText('Recent moments')).toBeVisible();
 	const historyBox = await desktopHistory.boundingBox();
 	const composerBox = await page.getByRole('textbox', { name: 'Share a thought…' }).boundingBox();
 	expect(historyBox?.width).toBeGreaterThanOrEqual(270);
@@ -71,10 +71,10 @@ test('narrow desktop opens conversation history as a drawer', async ({ page }) =
 	await page.goto('/chat');
 
 	const drawer = page.locator('aside[aria-label="Conversation history"]').last();
-	await expect(drawer.getByText('Recent conversations')).toBeHidden();
+	await expect(drawer.getByText('Recent moments')).toBeHidden();
 	await page.getByRole('button', { name: 'Open conversation history', exact: true }).click();
 	await expect(page.locator('#conversation-history-toggle')).toBeChecked();
-	await expect(drawer.getByText('Recent conversations')).toBeVisible();
+	await expect(drawer.getByText('Recent moments')).toBeVisible();
 	await page.getByRole('button', { name: 'Close conversation history' }).last().click();
-	await expect(drawer.getByText('Recent conversations')).toBeHidden();
+	await expect(drawer.getByText('Recent moments')).toBeHidden();
 });
