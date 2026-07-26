@@ -1,0 +1,152 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Read AGENTS.md first
+
+`AGENTS.md` (~1300 lines) is the authoritative project specification: product principles, the intended
+database schema, the AI provider abstraction, and explicit scope boundaries. This file does not
+duplicate it. The rules most likely to be violated by accident:
+
+- **Do not build MOONDAY as a generic chatbot.** It is a personal emotional navigator. It must never
+  claim to diagnose mental health conditions or to replace therapy, counseling, or medical support.
+- **Use Drizzle for schema, migrations, and queries. Do not use Prisma.** Avoid raw SQL except for
+  pgvector operations or advanced search. Keep all database access inside `src/lib/server/db/`.
+- **Out of scope for v0.1**, per AGENTS.md: mobile/desktop apps, 3D avatar, Deepgram, ElevenLabs,
+  marketplace, multi-user billing, OAuth, calendar/email integrations, fine-tuning, and
+  production-grade therapy workflows.
+
+## Commands
+
+```sh
+bun run dev            # dev server on http://localhost:5180 (port set in vite.config.ts, not 5173)
+bun run build          # production build
+bun run preview        # serve the production build
+bun run check          # svelte-check (also runs svelte-kit sync)
+bun run lint           # prettier --check + eslint
+bun run format         # prettier --write
+```
+
+Testing:
+
+```sh
+bun run test           # all unit tests, single pass (vitest run)
+bun run test:unit      # vitest in watch mode
+bunx vitest run src/tests/<name>.test.ts   # a single test file
+bun run test:e2e       # Playwright
+bun run test:e2e:update                    # rewrite visual snapshots
+```
+
+Database and services:
+
+```sh
+bun run db:up / db:down     # Postgres via Docker (docker-compose.postgres.yml)
+bun run db:migrate          # apply migrations
+bun run db:generate         # generate a migration from schema changes
+bun run db:push             # push schema directly (dev)
+bun run db:studio           # Drizzle Studio
+bun run db:seed             # src/lib/server/db/seed.ts
+bun run db:reset            # TRUNCATE ... CASCADE on all tables — does not drop the database
+bun run search:up / search:down   # SearXNG
+bun run tts:up / tts:up:gpu / tts:down / tts:logs   # Kokoro TTS
+```
+
+## Architecture
+
+### AI provider routing
+
+`src/lib/server/ai/router.ts` maps a task type to a provider and model. Providers live in
+`src/lib/server/ai/providers/`: `claude`, `deepseek`, `groq`, `kiwi`.
+
+Task types: `daily_chat`, `memory_extract`, `reflection_deep`, `emotional_reason`, `fallback`.
+Defaults send `daily_chat` / `memory_extract` / `fallback` to `deepseek-chat`, and
+`reflection_deep` / `emotional_reason` to `claude-3-5-sonnet-latest`.
+
+`getProviderForTask()` overrides the configured provider when its API key is missing, falling back in
+the order `groq → kiwi → deepseek → claude`. This means the provider actually used at runtime often
+differs from the routing table, depending on which keys are set.
+
+### Database
+
+Drizzle over `postgres`, wired up in `src/lib/server/db/client.ts`.
+
+**`client.ts` runs `migrate()` at import time** whenever it loads server-side. Importing anything that
+reaches the db therefore attempts a connection and a migration on boot; when Postgres is unreachable
+this surfaces as a logged `Failed to run database migrations` followed by request-time errors rather
+than a clean startup failure.
+
+Tables in `schema.ts`: `users`, `user_profiles`, `character_profiles`, `conversations`, `messages`,
+`mood_logs`, `memories`, `memory_embeddings`, `daily_reflections`, `ai_provider_logs`.
+
+Migrations live in `src/lib/server/db/migrations/` (the `out` path in `drizzle.config.ts`). The
+top-level `drizzle/` directory holds only an initial snapshot and is not the configured output.
+
+Per-entity query modules are in `src/lib/server/db/queries/`.
+
+### Memory and embeddings
+
+`src/lib/server/ai/embeddings.ts` runs `Xenova/all-MiniLM-L6-v2` in-process through
+`@xenova/transformers`, producing the 384-dimension vectors (`EMBEDDING_DIMENSION` in `schema.ts`)
+stored in the pgvector `embedding` column.
+
+This dependency is **server-only** and must stay that way — it pulls in the ONNX runtime, and
+importing it from client-reachable code would ship that to the browser.
+
+`src/lib/server/memory/` is `extract` / `rank` / `retrieve` / `save`. Retrieval is vector similarity
+with a threshold (default `0.5`) — there is no keyword or lexical search component.
+
+### Server modules
+
+Each of these is small and single-purpose; the directory names are broader than their contents:
+
+- `conversations/summary.ts`, `continuity/daily.ts`, `journal/weekly.ts`
+- `emotion/classify.ts` — emotion label and mood score for a message
+- `context/url-preview.ts` — link previews
+- `prompts/` — `compiler.ts`, `co-viewer.ts`, `index.ts`
+- `tools/browser.ts` — web search via SearXNG, Tavily, or Brave
+- `rateLimiter.ts`
+- `db/encryption.ts` — node `crypto` with `ENCRYPTION_KEY` from private env; server-side only
+
+### Client
+
+Svelte 5 runes throughout. Stores in `src/lib/stores/` (`.svelte.ts`): `character`, `chat`, `memory`,
+`mood`, `settings`, `ui`, `voice`. Also `src/lib/voice/` (`speechRecognition.ts`,
+`speechSynthesis.ts`), `src/lib/journal/trends.ts`, and `src/lib/types/` (`co-viewer`, `feedback`,
+`multimodal`).
+
+Routes: `/`, `/chat`, `/journal`, `/memories`, `/settings`, with endpoints under `src/routes/api/`.
+Only `/settings` has a server `load`; every other route fetches from the client after mount.
+
+Chat responses stream as SSE from `src/routes/api/chat/+server.ts`. Note that `chat.svelte.ts`
+contains **three near-identical streaming reader loops** (send, reroll, regenerate) — a change to
+token handling usually needs applying to all three.
+
+## Testing notes
+
+Vitest is configured inside `vite.config.ts` as a single project named `server`, `environment: 'node'`,
+including `src/**/*.{test,spec}.{js,ts}` and excluding `*.svelte.{test,spec}.*`.
+
+- `expect: { requireAssertions: true }` — a test that asserts nothing fails.
+- Many suites need a reachable Postgres. With the database down, roughly a third of the test files
+  fail with `ECONNREFUSED`; this is environmental, not a code regression. Check against a running
+  database before concluding anything is broken.
+
+Playwright runs two projects, `chromium` and `mobile-chrome`, with snapshots in
+`e2e/visual.spec.ts-snapshots/`. Two things to know:
+
+- `PLAYWRIGHT_PORT` defaults to **5180**, the same port as `bun run dev`, and `reuseExistingServer` is
+  on outside CI — so an already-running dev server will be used instead of a fresh one.
+- `README.md` embeds `e2e/visual.spec.ts-snapshots/chat-page-chromium-linux.png`, so
+  `bun run test:e2e:update` can rewrite an image the README depends on.
+
+## Environment
+
+`.env.example` is the reference. `DATABASE_URL` is required — `client.ts` throws without it. Provider
+keys are all optional individually, but the router needs at least one of `DEEPSEEK_API_KEY`,
+`ANTHROPIC_API_KEY`, `GROQ_API_KEY`, or `KIWI_API_KEY`. `ENCRYPTION_KEY`, `TAVILY_API_KEY`,
+`BRAVE_SEARCH_API_KEY`, `SEARXNG_BASE_URL`, and the `KOKORO_TTS_*` values gate optional features.
+
+## Further reading
+
+`docs/local-postgres.md`, `docs/local-kokoro-tts.md`, `docs/product-backlog.md`,
+`docs/thoughtful-co-viewer.md`.
