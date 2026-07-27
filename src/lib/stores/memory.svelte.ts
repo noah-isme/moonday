@@ -25,56 +25,25 @@ export interface MemorySuggestion extends Omit<Memory, 'id' | 'createdAt'> {
 	sourceMessageId?: string;
 }
 
-const DEFAULT_MEMORIES: Memory[] = [
-	{
-		id: 'm1',
-		type: 'project_memory',
-		title: 'Building MOONDAY AI companion',
-		content:
-			'User is building MOONDAY, a private daily AI companion with animated UI, voice features, and local database memory.',
-		importance: 9,
-		confidence: 0.95,
-		createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
-	},
-	{
-		id: 'm2',
-		type: 'preference',
-		title: 'Prefers practical coding advice',
-		content:
-			'The user prefers concise, practical coding guidance rather than excessive boilerplate or theoretical explanations.',
-		importance: 7,
-		confidence: 0.9,
-		createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
-	},
-	{
-		id: 'm3',
-		type: 'emotional_pattern',
-		title: 'Sluggish mornings, active nights',
-		content:
-			'User notes a pattern of feeling sluggish or tired in the morning, but high motivation and focus in the evening.',
-		importance: 8,
-		confidence: 0.85,
-		createdAt: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString()
-	}
-];
-
 export class MemoryStore {
 	list = $state<Memory[]>([]);
 
 	constructor() {
-		if (browser) {
-			const saved = localStorage.getItem('moonday_memories');
-			if (saved) {
-				try {
-					this.list = JSON.parse(saved);
-				} catch (e) {
-					console.error('Failed to parse memories:', e);
-					this.list = DEFAULT_MEMORIES;
-				}
-			} else {
-				this.list = DEFAULT_MEMORIES;
-				localStorage.setItem('moonday_memories', JSON.stringify(this.list));
-			}
+		if (!browser) return;
+
+		// Start empty rather than seeding invented memories. This list is presented
+		// to the user as things MOONDAY remembers about them, so anything in it that
+		// they did not say is a lie the product tells on first run. loadMemories()
+		// replaces this with the real set, and the page has an honest empty state.
+		const saved = localStorage.getItem('moonday_memories');
+		if (!saved) return;
+
+		try {
+			const parsed = JSON.parse(saved);
+			if (Array.isArray(parsed)) this.list = parsed;
+		} catch (e) {
+			console.error('Failed to parse cached memories:', e);
+			localStorage.removeItem('moonday_memories');
 		}
 	}
 

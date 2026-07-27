@@ -51,48 +51,6 @@ export const MOODS: {
 ];
 
 // Helper to generate some dummy historical data if none exists
-const getInitialLogs = (): MoodLog[] => {
-	const defaultLogs: MoodLog[] = [
-		{
-			id: '1',
-			moodLabel: 'calm',
-			moodScore: 2,
-			energyLevel: 3,
-			stressLevel: 2,
-			note: 'Had a quiet evening, finished some reading.',
-			createdAt: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString()
-		},
-		{
-			id: '2',
-			moodLabel: 'motivated',
-			moodScore: 5,
-			energyLevel: 5,
-			stressLevel: 3,
-			note: 'Started building the new project, feeling very productive.',
-			createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
-		},
-		{
-			id: '3',
-			moodLabel: 'tired',
-			moodScore: -1,
-			energyLevel: 1,
-			stressLevel: 2,
-			note: 'Woke up late, feeling a bit sluggish today.',
-			createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
-		},
-		{
-			id: '4',
-			moodLabel: 'anxious',
-			moodScore: -3,
-			energyLevel: 3,
-			stressLevel: 4,
-			note: 'A bit worried about the upcoming review. Slept poorly.',
-			createdAt: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString()
-		}
-	];
-	return defaultLogs;
-};
-
 export class MoodStore {
 	logs = $state<MoodLog[]>([]);
 	checkedInToday = $derived.by(() => {
@@ -116,19 +74,20 @@ export class MoodStore {
 	});
 
 	constructor() {
-		if (browser) {
-			const saved = localStorage.getItem('moonday_mood_logs');
-			if (saved) {
-				try {
-					this.logs = JSON.parse(saved);
-				} catch (e) {
-					console.error('Failed to parse mood logs:', e);
-					this.logs = getInitialLogs();
-				}
-			} else {
-				this.logs = getInitialLogs();
-				localStorage.setItem('moonday_mood_logs', JSON.stringify(this.logs));
-			}
+		if (!browser) return;
+
+		// Start empty rather than seeding invented check-ins. These logs drive the
+		// mood trend chart and weekly reflection, so fabricated entries would put
+		// feelings the user never recorded into their own emotional history.
+		const saved = localStorage.getItem('moonday_mood_logs');
+		if (!saved) return;
+
+		try {
+			const parsed = JSON.parse(saved);
+			if (Array.isArray(parsed)) this.logs = parsed;
+		} catch (e) {
+			console.error('Failed to parse cached mood logs:', e);
+			localStorage.removeItem('moonday_mood_logs');
 		}
 	}
 
