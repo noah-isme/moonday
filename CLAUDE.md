@@ -47,6 +47,8 @@ bun run db:push             # push schema directly (dev)
 bun run db:studio           # Drizzle Studio
 bun run db:seed             # src/lib/server/db/seed.ts
 bun run db:reset            # TRUNCATE ... CASCADE on all tables — does not drop the database
+bun run db:report           # read-only: response feedback and per-provider usage
+bun run db:report -- --days=90   # defaults to the last 30 days
 bun run search:up / search:down   # SearXNG
 bun run tts:up / tts:up:gpu / tts:down / tts:logs   # Kokoro TTS
 ```
