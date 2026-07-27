@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { moodStore } from '$lib/stores/mood.svelte';
+	import { uiStore } from '$lib/stores/ui.svelte';
 	import { buildTrendSeries, type TrendRange } from '$lib/journal/trends';
 	import { onMount } from 'svelte';
 	import { Lightbulb } from 'lucide-svelte';
@@ -64,8 +65,15 @@
 				weeklyDraft = data.draft;
 				weekStart = data.weekStart;
 			}
+
+			// A non-ok response left the page looking simply empty, which reads as
+			// "you have no entries" rather than "this did not load".
+			if (!trendsResponse.ok || !reflectionsResponse.ok || !weeklyResponse.ok) {
+				uiStore.setNotice('Part of your journal could not be loaded.', 'error');
+			}
 		} catch (e) {
-			console.error('Failed to fetch journal trends:', e);
+			console.error('Failed to fetch journal:', e);
+			uiStore.setNotice('Could not reach the server. Your journal may be incomplete.', 'error');
 		}
 	});
 
@@ -79,6 +87,9 @@
 			correction = '';
 		} catch (error) {
 			console.error(error);
+			// Without this the button just reverts from "Generating…" and nothing
+			// appears, which is indistinguishable from the click not registering.
+			uiStore.setNotice('Could not create the weekly reflection. Please try again.', 'error');
 		} finally {
 			weeklyLoading = false;
 		}
@@ -91,7 +102,11 @@
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ id: weekly.id, action, correction: correction.trim() || undefined })
 		});
-		if (response.ok) weekly = (await response.json()).reflection;
+		if (response.ok) {
+			weekly = (await response.json()).reflection;
+		} else {
+			uiStore.setNotice('Could not save that response. Please try again.', 'error');
+		}
 	}
 
 	function formatDate(value: string) {
