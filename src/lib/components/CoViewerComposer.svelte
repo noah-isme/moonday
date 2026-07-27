@@ -39,7 +39,7 @@
 		rows="4"
 		maxlength="5000"
 		placeholder="Paste text or a link here…"
-		class="mt-3 w-full resize-y rounded-xl border border-slate-gray/15 bg-deep-navy/70 p-3 text-sm text-soft-white outline-none placeholder:text-slate-gray focus:border-violet-glow/60"
+		class="mt-3 w-full resize-y rounded-xl border border-slate-gray/15 bg-deep-navy/70 p-3 text-sm text-soft-white placeholder:text-slate-gray focus:border-violet-glow/60"
 	></textarea>
 
 	<div class="mt-3 flex flex-wrap gap-2">

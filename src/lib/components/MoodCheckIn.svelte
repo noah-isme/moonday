@@ -139,7 +139,7 @@
 					bind:value={moodStore.currentCheckIn.note}
 					placeholder="Write a brief note about what is on your mind..."
 					rows="3"
-					class="w-full p-3 text-sm rounded-xl bg-deep-navy border border-slate-gray/10 text-soft-white placeholder-slate-gray outline-none focus:border-cyan-glow/35 transition-all duration-300"
+					class="w-full p-3 text-sm rounded-xl bg-deep-navy border border-slate-gray/10 text-soft-white placeholder-slate-gray focus:border-cyan-glow/35 transition-all duration-300"
 				></textarea>
 			</div>
 		{/if}

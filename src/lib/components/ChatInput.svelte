@@ -22,6 +22,17 @@
 
 	let textValue = $state('');
 	let contextMenuOpen = $state(false);
+	let textarea = $state<HTMLTextAreaElement | null>(null);
+
+	// Grow with the message instead of scrolling inside a one-line slot. Reset to
+	// auto first so the box also shrinks back when text is deleted; max-h-36 caps it.
+	$effect(() => {
+		// Referenced so the effect re-runs as the message changes.
+		void textValue;
+		if (!textarea) return;
+		textarea.style.height = 'auto';
+		textarea.style.height = `${textarea.scrollHeight}px`;
+	});
 
 	// Handle sending messages
 	function handleSend() {
@@ -102,12 +113,13 @@
 		</div>
 
 		<textarea
+			bind:this={textarea}
 			bind:value={textValue}
 			onkeydown={handleKeyDown}
 			placeholder={voiceStore.isListening ? 'Listening…' : 'Share a thought…'}
 			disabled={isThinking}
 			rows="1"
-			class="max-h-36 min-h-11 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-base leading-6 text-soft-white outline-none placeholder:text-slate-gray disabled:opacity-50"
+			class="max-h-36 min-h-11 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-base leading-6 text-soft-white placeholder:text-slate-gray disabled:opacity-50"
 		></textarea>
 
 		<div class="flex shrink-0 items-center gap-1">

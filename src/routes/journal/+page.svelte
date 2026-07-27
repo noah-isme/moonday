@@ -250,7 +250,7 @@
 						bind:value={correction}
 						maxlength="1000"
 						placeholder="What should MOONDAY understand differently?"
-						class="min-w-0 flex-1 rounded-xl border border-slate-gray/15 bg-deep-navy px-3 py-2 text-xs text-soft-white outline-none"
+						class="min-w-0 flex-1 rounded-xl border border-slate-gray/15 bg-deep-navy px-3 py-2 text-xs text-soft-white"
 					/><button
 						type="button"
 						onclick={() => giveWeeklyFeedback('correct')}

@@ -200,7 +200,7 @@
 						<div class="flex min-w-[200px] flex-col gap-3 md:min-w-[300px]">
 							<textarea
 								bind:value={editedContent}
-								class="w-full resize-y rounded-xl border border-cyan-glow/15 bg-deep-navy/70 p-2 text-base text-soft-white outline-none"
+								class="w-full resize-y rounded-xl border border-cyan-glow/15 bg-deep-navy/70 p-2 text-base text-soft-white"
 								rows="3"
 								aria-label="Edit message"></textarea>
 							<div class="flex justify-end gap-2 text-xs">

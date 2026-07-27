@@ -247,7 +247,7 @@
 </script>
 
 <div
-	class="relative flex h-[calc(100vh-140px)] min-h-0 flex-1 flex-col gap-4 overflow-hidden md:h-[calc(100vh-40px)] md:flex-row"
+	class="relative flex h-[calc(100dvh-140px)] min-h-0 flex-1 flex-col gap-4 overflow-hidden md:h-[calc(100dvh-40px)] md:flex-row"
 >
 	<input id="conversation-history-toggle" type="checkbox" class="peer sr-only xl:hidden" />
 
@@ -290,7 +290,7 @@
 								settingsStore.setResponseLanguage(
 									(event.currentTarget as HTMLSelectElement).value as 'auto' | 'en' | 'id'
 								)}
-							class="max-w-24 rounded-full border border-cyan-glow/12 bg-deep-navy/55 px-2 py-1 text-xs text-pale-silver outline-none"
+							class="max-w-24 rounded-full border border-cyan-glow/12 bg-deep-navy/55 px-2 py-1 text-xs text-pale-silver"
 							title="Response language"
 						>
 							<option value="auto">Auto language</option>

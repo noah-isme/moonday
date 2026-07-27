@@ -92,7 +92,7 @@
 						onblur={saveRename}
 						onkeydown={handleRenameKeyDown}
 						aria-label="Conversation title"
-						class="w-full rounded-lg border border-cyan-glow/40 bg-deep-navy px-2 py-1.5 text-sm text-soft-white outline-none"
+						class="w-full rounded-lg border border-cyan-glow/40 bg-deep-navy px-2 py-1.5 text-sm text-soft-white"
 					/>
 				{:else}
 					<button

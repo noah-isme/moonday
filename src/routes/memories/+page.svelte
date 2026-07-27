@@ -184,7 +184,7 @@
 					type="text"
 					bind:value={searchQuery}
 					placeholder="Search memories by keyword..."
-					class="w-full pl-10 pr-4 py-2.5 text-sm rounded-xl bg-deep-navy border border-slate-gray/10 text-soft-white placeholder-slate-gray outline-none focus:border-violet-glow/30 transition-all duration-300"
+					class="w-full pl-10 pr-4 py-2.5 text-sm rounded-xl bg-deep-navy border border-slate-gray/10 text-soft-white placeholder-slate-gray focus:border-violet-glow/30 transition-all duration-300"
 				/>
 			</div>
 
@@ -192,7 +192,7 @@
 			<div class="w-full md:w-60">
 				<select
 					bind:value={selectedType}
-					class="w-full p-2.5 text-sm rounded-xl bg-deep-navy border border-slate-gray/10 text-soft-white outline-none focus:border-violet-glow/30 transition-all duration-300 capitalize"
+					class="w-full p-2.5 text-sm rounded-xl bg-deep-navy border border-slate-gray/10 text-soft-white focus:border-violet-glow/30 transition-all duration-300 capitalize"
 				>
 					{#each memoryTypes as type (type.value)}
 						<option value={type.value}>{type.label}</option>
@@ -236,7 +236,7 @@
 								id="memory-title"
 								type="text"
 								bind:value={editForm.title}
-								class="w-full p-2 text-xs rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white outline-none focus:border-violet-glow/30"
+								class="w-full p-2 text-xs rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white focus:border-violet-glow/30"
 							/>
 						</div>
 						<div class="space-y-1">
@@ -248,7 +248,7 @@
 								id="memory-content"
 								bind:value={editForm.content}
 								rows="3"
-								class="w-full p-2 text-xs rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white outline-none focus:border-violet-glow/30 resize-none"
+								class="w-full p-2 text-xs rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white focus:border-violet-glow/30 resize-none"
 							></textarea>
 						</div>
 						<div class="grid grid-cols-2 gap-4">
@@ -260,7 +260,7 @@
 								<select
 									id="memory-category"
 									bind:value={editForm.type}
-									class="w-full p-2 text-xs rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white outline-none focus:border-violet-glow/30 capitalize"
+									class="w-full p-2 text-xs rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white focus:border-violet-glow/30 capitalize"
 								>
 									{#each memoryTypes.slice(1) as type (type.value)}
 										<option value={type.value}>{type.label}</option>

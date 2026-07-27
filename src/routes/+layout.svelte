@@ -81,7 +81,7 @@
 </svelte:head>
 
 <div
-	class="app-shell relative flex h-screen flex-col overflow-hidden bg-deep-navy text-soft-white antialiased md:flex-row"
+	class="app-shell relative flex h-dvh flex-col overflow-hidden bg-deep-navy text-soft-white antialiased md:flex-row"
 >
 	{#if navigating.to}
 		<div class="nav-progress" role="status" aria-label="Loading page"></div>

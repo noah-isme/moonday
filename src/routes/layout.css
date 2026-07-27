@@ -190,6 +190,24 @@
 	}
 }
 
+/*
+ * Press feedback for touch.
+ *
+ * -webkit-tap-highlight-color is suppressed above, which removes the only
+ * acknowledgement a tap gets, and hover styling never fires on touch — so most
+ * controls confirmed nothing at all when pressed. Deliberately outside @layer:
+ * Tailwind's `transition-all duration-300` utilities would otherwise win and
+ * stretch the press over 300ms, which reads as lag rather than response.
+ */
+button:active:not(:disabled),
+a:active,
+summary:active,
+label[role='button']:active,
+[role='button']:active:not([aria-disabled='true']) {
+	transform: scale(0.97);
+	transition-duration: 80ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,
