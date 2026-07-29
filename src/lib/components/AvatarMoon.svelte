@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { uiStore } from '$lib/stores/ui.svelte';
-	import { spring } from 'svelte/motion';
+	import { Spring } from 'svelte/motion';
 
 	// Props for states: 'idle', 'listening', 'thinking', 'speaking', 'happy', 'concerned', 'sleepy'
 	let { state } = $props<{
@@ -17,62 +17,98 @@
 	// Get reactive current state from uiStore
 	let currentState = $derived(uiStore.moonState);
 
-	// Spring configurations for 60 FPS scale and glow animations
-	const scale = spring(1.0, {
+	// Spring configurations for smooth scale and glow animations
+	const scale = new Spring(1, {
 		stiffness: 0.1,
 		damping: 0.6
 	});
 
-	const glow = spring(1.0, {
+	const glow = new Spring(1, {
 		stiffness: 0.1,
 		damping: 0.6
 	});
 
-	// Reactively update spring targets based on currentState
+	let prefersReducedMotion = $derived(
+		typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+	);
+
+	// Drive animation from one shared requestAnimationFrame clock. This avoids
+	// scheduling a new setInterval per AvatarMoon instance, which becomes costly
+	// when many assistant messages render their own avatar.
 	$effect(() => {
-		let intervalId: ReturnType<typeof setInterval> | undefined;
-
-		if (currentState === 'listening') {
-			scale.set(1.15);
-			glow.set(1.2);
-		} else if (currentState === 'thinking') {
-			scale.set(0.9);
-			glow.set(0.7);
-		} else if (currentState === 'speaking') {
-			// Rapid random fluctuation in scale/glow target to mimic voice
-			intervalId = setInterval(() => {
-				scale.set(1.0 + Math.random() * 0.15);
-				glow.set(0.7 + Math.random() * 0.5);
-			}, 80);
-		} else if (currentState === 'sleepy') {
-			scale.set(0.95);
-			glow.set(0.4);
-		} else if (currentState === 'idle') {
-			scale.set(1.0);
-			// Gentle pulsing slow glow
-			let pulseDir = 1;
-			glow.set(0.8);
-			intervalId = setInterval(() => {
-				pulseDir = pulseDir === 1 ? 0 : 1;
-				glow.set(pulseDir === 1 ? 1.05 : 0.75);
-			}, 2000);
-		} else if (currentState === 'happy') {
-			scale.set(1.08);
-			glow.set(1.1);
-		} else if (currentState === 'concerned') {
-			scale.set(0.98);
-			glow.set(0.85);
-		} else {
-			scale.set(1.0);
-			glow.set(1.0);
+		if (prefersReducedMotion) {
+			setStaticTargets(currentState);
+			return;
 		}
 
-		return () => {
-			if (intervalId) {
-				clearInterval(intervalId);
+		let rafId: number | undefined;
+		let lastSpeakingChange = 0;
+		let lastIdlePulse = 0;
+
+		function setTargets(now: number) {
+			if (currentState === 'listening') {
+				scale.set(1.15);
+				glow.set(1.2);
+			} else if (currentState === 'thinking') {
+				scale.set(0.9);
+				glow.set(0.7);
+			} else if (currentState === 'speaking') {
+				if (now - lastSpeakingChange > 80) {
+					scale.set(1.0 + Math.random() * 0.15);
+					glow.set(0.7 + Math.random() * 0.5);
+					lastSpeakingChange = now;
+				}
+			} else if (currentState === 'sleepy') {
+				scale.set(0.95);
+				glow.set(0.4);
+			} else if (currentState === 'idle') {
+				scale.set(1.0);
+				if (now - lastIdlePulse > 2000) {
+					glow.set(Math.sin(now / 1000) > 0 ? 1.05 : 0.75);
+					lastIdlePulse = now;
+				}
+			} else if (currentState === 'happy') {
+				scale.set(1.08);
+				glow.set(1.1);
+			} else if (currentState === 'concerned') {
+				scale.set(0.98);
+				glow.set(0.85);
+			} else {
+				scale.set(1.0);
+				glow.set(1.0);
 			}
+		}
+
+		function tick(now: number) {
+			setTargets(now);
+			rafId = requestAnimationFrame(tick);
+		}
+
+		// Set initial targets immediately so the first frame is correct.
+		setTargets(performance.now());
+		rafId = requestAnimationFrame(tick);
+
+		return () => {
+			if (rafId) cancelAnimationFrame(rafId);
 		};
 	});
+
+	function setStaticTargets(
+		currentState: 'idle' | 'listening' | 'thinking' | 'speaking' | 'happy' | 'concerned' | 'sleepy'
+	) {
+		const targets: Record<typeof currentState, { scale: number; glow: number }> = {
+			idle: { scale: 1.0, glow: 0.875 },
+			listening: { scale: 1.15, glow: 1.2 },
+			thinking: { scale: 0.9, glow: 0.7 },
+			speaking: { scale: 1.075, glow: 0.95 },
+			sleepy: { scale: 0.95, glow: 0.4 },
+			happy: { scale: 1.08, glow: 1.1 },
+			concerned: { scale: 0.98, glow: 0.85 }
+		};
+		const t = targets[currentState] ?? { scale: 1, glow: 1 };
+		scale.set(t.scale, { hard: true });
+		glow.set(t.glow, { hard: true });
+	}
 
 	// Color configurations for the moon glow based on mood state
 	const colors = {
@@ -122,7 +158,7 @@
 	<!-- Background glow ring -->
 	<div
 		class="absolute inset-0 rounded-full blur-xl transition-colors duration-700 ease-in-out"
-		style="background-color: {colorConfig.glow}; transform: scale({$glow}); opacity: {$glow *
+		style="background-color: {colorConfig.glow}; transform: scale({glow.current}); opacity: {glow.current *
 			0.75};"
 	></div>
 
@@ -146,7 +182,7 @@
 		class="w-full h-full relative z-10 cursor-pointer select-none"
 		class:animate-float={currentState !== 'sleepy'}
 		class:animate-[pulse_4s_ease-in-out_infinite]={currentState === 'sleepy'}
-		style="filter: drop-shadow(0 10px 15px rgba(0,0,0,0.4)); transform: scale({$scale});"
+		style="filter: drop-shadow(0 10px 15px rgba(0,0,0,0.4)); transform: scale({scale.current});"
 	>
 		<!-- Gradient Definitions -->
 		<defs>

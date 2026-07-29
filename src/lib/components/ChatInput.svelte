@@ -1,5 +1,6 @@
 <script lang="ts">
 	import VoiceButton from './VoiceButton.svelte';
+	import Popover from './Popover.svelte';
 	import { voiceStore } from '$lib/stores/voice.svelte';
 	import { chatStore } from '$lib/stores/chat.svelte';
 	import { BrainCircuit, Globe2, LoaderCircle, Paperclip, Send, Sparkles, X } from 'lucide-svelte';
@@ -23,6 +24,10 @@
 	let textValue = $state('');
 	let contextMenuOpen = $state(false);
 	let textarea = $state<HTMLTextAreaElement | null>(null);
+
+	function closeContextMenu() {
+		contextMenuOpen = false;
+	}
 
 	// Grow with the message instead of scrolling inside a one-line slot. Reset to
 	// auto first so the box also shrinks back when text is deleted; max-h-36 caps it.
@@ -100,16 +105,55 @@
 	<div class="flex items-end gap-1.5">
 		<div class="flex shrink-0 items-center gap-1">
 			<VoiceButton onTranscript={handleTranscript} />
-			<button
-				type="button"
-				onclick={() => (contextMenuOpen = !contextMenuOpen)}
-				class="composer-icon"
-				title="Add an image, link, or shared context"
-				aria-label="Add an image, link, or shared context"
-				aria-expanded={contextMenuOpen}
-			>
-				<Paperclip size={19} aria-hidden="true" />
-			</button>
+			<Popover bind:open={contextMenuOpen} placement="bottom-start">
+				{#snippet trigger({
+					onclick,
+					'aria-haspopup': ariaHasPopup,
+					'aria-expanded': ariaExpanded
+				})}
+					<button
+						type="button"
+						{onclick}
+						aria-haspopup={ariaHasPopup}
+						aria-expanded={ariaExpanded}
+						class="composer-icon"
+						title="Add an image, link, or shared context"
+						aria-label="Add an image, link, or shared context"
+					>
+						<Paperclip size={19} aria-hidden="true" />
+					</button>
+				{/snippet}
+				{#if contextMenuOpen}
+					<div
+						class="grid min-w-48 gap-1 rounded-2xl border border-cyan-glow/12 bg-soft-dark-blue p-1.5 text-xs shadow-2xl"
+						role="menu"
+						aria-label="Add context"
+					>
+						<button
+							type="button"
+							role="menuitem"
+							onclick={() => {
+								closeContextMenu();
+								onAddContext?.();
+							}}
+							class="rounded-xl px-3 py-2.5 text-left text-pale-silver hover:bg-white/6"
+						>
+							Add image or link
+						</button>
+						<button
+							type="button"
+							role="menuitem"
+							onclick={() => {
+								closeContextMenu();
+								onAddCoViewer?.();
+							}}
+							class="rounded-xl px-3 py-2.5 text-left text-pale-silver hover:bg-white/6"
+						>
+							Bring something you saw
+						</button>
+					</div>
+				{/if}
+			</Popover>
 		</div>
 
 		<textarea
@@ -165,37 +209,6 @@
 			</button>
 		</div>
 	</div>
-
-	{#if contextMenuOpen}
-		<div
-			class="absolute bottom-[calc(100%-0.25rem)] left-10 z-40 grid min-w-48 gap-1 rounded-2xl border border-cyan-glow/12 bg-soft-dark-blue p-1.5 text-xs shadow-2xl"
-			role="menu"
-			aria-label="Add context"
-		>
-			<button
-				type="button"
-				role="menuitem"
-				onclick={() => {
-					contextMenuOpen = false;
-					onAddContext?.();
-				}}
-				class="rounded-xl px-3 py-2.5 text-left text-pale-silver hover:bg-white/6"
-			>
-				Add image or link
-			</button>
-			<button
-				type="button"
-				role="menuitem"
-				onclick={() => {
-					contextMenuOpen = false;
-					onAddCoViewer?.();
-				}}
-				class="rounded-xl px-3 py-2.5 text-left text-pale-silver hover:bg-white/6"
-			>
-				Bring something you saw
-			</button>
-		</div>
-	{/if}
 
 	{#if voiceStore.errorMessage}
 		<div

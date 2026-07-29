@@ -16,6 +16,7 @@
 	import MultimodalContextComposer from '$lib/components/MultimodalContextComposer.svelte';
 	import ConversationHistory from '$lib/components/ConversationHistory.svelte';
 	import AvatarMoon from '$lib/components/AvatarMoon.svelte';
+	import Dialog from '$lib/components/Dialog.svelte';
 	import {
 		BookOpenText,
 		History,
@@ -29,6 +30,7 @@
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	let drawerOpen = $state(false);
 	let historyPanelOpen = $state(true);
+	let clearChatDialogOpen = $state(false);
 	let dailyPromptDismissed = $state(false);
 	let dailyContinuity = $state<{
 		source: 'mood' | 'goal' | 'conversation' | 'check_in';
@@ -769,12 +771,7 @@
 			<!-- Drawer Footer Action -->
 			<div class="pt-4 border-t border-slate-gray/10 mt-4 select-none">
 				<button
-					onclick={async () => {
-						if (confirm('Clear chat history for this conversation?')) {
-							if (activeConv) await chatStore.deleteConversation(activeConv.id);
-							drawerOpen = false;
-						}
-					}}
+					onclick={() => (clearChatDialogOpen = true)}
 					class="w-full py-2 px-3 border border-soft-red/20 text-soft-red/80 hover:bg-soft-red/10 rounded-xl text-xs font-semibold transition-all duration-300 cursor-pointer"
 				>
 					Clear Chat History
@@ -783,6 +780,18 @@
 		</div>
 	{/if}
 </div>
+
+<Dialog
+	bind:open={clearChatDialogOpen}
+	title="Clear chat history?"
+	description="This will delete the messages in this conversation. Your saved memories will not be affected."
+	variant="destructive"
+	confirmLabel="Clear chat"
+	onconfirm={async () => {
+		if (activeConv) await chatStore.deleteConversation(activeConv.id);
+		drawerOpen = false;
+	}}
+/>
 
 <style>
 	@keyframes slideIn {

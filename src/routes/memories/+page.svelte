@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { memoryStore, type Memory } from '$lib/stores/memory.svelte';
+	import { uiStore } from '$lib/stores/ui.svelte';
+	import Dialog from '$lib/components/Dialog.svelte';
 
 	let searchQuery = $state('');
 	let selectedType = $state<string>('all');
@@ -9,6 +11,7 @@
 	let editingId = $state<string | null>(null);
 	let recentlyDeleted = $state<Memory | null>(null);
 	let undoTimer: ReturnType<typeof setTimeout> | null = null;
+	let editError = $state<string | null>(null);
 	let editForm = $state<{
 		title: string;
 		content: string;
@@ -20,6 +23,10 @@
 		type: 'preference',
 		importance: 5
 	});
+
+	let deleteDialogOpen = $state(false);
+	let memoryToDelete = $state<Memory | null>(null);
+	let clearAllDialogOpen = $state(false);
 
 	onMount(() => {
 		void memoryStore.loadMemories();
@@ -74,38 +81,42 @@
 	}
 
 	function saveEdit(id: string) {
-		if (editForm.title.trim() && editForm.content.trim()) {
-			memoryStore.updateMemory(id, {
-				title: editForm.title.trim(),
-				content: editForm.content.trim(),
-				type: editForm.type,
-				importance: editForm.importance
-			});
-			editingId = null;
-		} else {
-			alert('Title and content cannot be empty.');
+		if (!editForm.title.trim() || !editForm.content.trim()) {
+			editError = 'Title and content cannot be empty.';
+			return;
 		}
+		editError = null;
+		memoryStore.updateMemory(id, {
+			title: editForm.title.trim(),
+			content: editForm.content.trim(),
+			type: editForm.type,
+			importance: editForm.importance
+		});
+		editingId = null;
 	}
 
-	async function handleDelete(id: string) {
-		const memory = memoryStore.list.find((item) => item.id === id);
+	function promptDelete(memory: Memory) {
+		memoryToDelete = memory;
+		deleteDialogOpen = true;
+	}
+
+	async function confirmDelete() {
+		const memory = memoryToDelete;
 		if (!memory) return;
-		if (
-			confirm(
-				'Are you sure you want to delete this memory? MOONDAY will forget this context in future conversations.'
-			)
-		) {
-			// Only offer Undo once the deletion has actually persisted. A failed delete
-			// restores the memory, and undoing that would save a second copy of it.
-			const deleted = await memoryStore.deleteMemory(id);
-			if (!deleted) return;
-			recentlyDeleted = memory;
-			if (undoTimer) clearTimeout(undoTimer);
-			undoTimer = setTimeout(() => {
-				recentlyDeleted = null;
-				undoTimer = null;
-			}, 6000);
-		}
+		deleteDialogOpen = false;
+		memoryToDelete = null;
+		const deleted = await memoryStore.deleteMemory(memory.id);
+		if (!deleted) return;
+		recentlyDeleted = memory;
+		if (undoTimer) clearTimeout(undoTimer);
+		undoTimer = setTimeout(() => {
+			recentlyDeleted = null;
+			undoTimer = null;
+		}, 6000);
+	}
+
+	function cancelDelete() {
+		memoryToDelete = null;
 	}
 
 	function undoDelete() {
@@ -122,15 +133,16 @@
 		undoTimer = null;
 	}
 
-	async function clearAllMemories() {
-		if (
-			!confirm(
-				'Forget every saved memory? This cannot be undone and will not delete your conversations.'
-			)
-		)
-			return;
+	function promptClearAll() {
+		clearAllDialogOpen = true;
+	}
+
+	async function confirmClearAll() {
+		clearAllDialogOpen = false;
 		const cleared = await memoryStore.clearAllMemories();
-		if (!cleared) alert('Unable to clear saved memories. Please try again.');
+		if (!cleared) {
+			uiStore.setNotice('Unable to clear saved memories. Please try again.', 'error');
+		}
 	}
 </script>
 
@@ -149,7 +161,7 @@
 		{#if memoryStore.list.length > 0}
 			<button
 				type="button"
-				onclick={clearAllMemories}
+				onclick={promptClearAll}
 				class="rounded-xl border border-soft-red/25 px-3 py-2 text-xs font-semibold text-soft-red hover:bg-soft-red/10"
 			>
 				Clear all memories
@@ -283,6 +295,9 @@
 								/>
 							</div>
 						</div>
+						{#if editError}
+							<p class="text-xs text-soft-red">{editError}</p>
+						{/if}
 						<!-- Action buttons -->
 						<div class="flex gap-2 pt-2 justify-end select-none">
 							<button
@@ -331,7 +346,7 @@
 								</svg>
 							</button>
 							<button
-								onclick={() => handleDelete(memory.id)}
+								onclick={() => promptDelete(memory)}
 								class="p-1.5 rounded-lg hover:bg-deep-navy/40 text-slate-gray hover:text-soft-red transition-colors duration-300 cursor-pointer"
 								title="Forget this memory"
 							>
@@ -403,4 +418,25 @@
 			</div>
 		{/each}
 	</div>
+
+	<Dialog
+		bind:open={deleteDialogOpen}
+		title="Forget this memory?"
+		description={memoryToDelete
+			? `MOONDAY will forget "${memoryToDelete.title}" and stop using this context in future conversations.`
+			: 'MOONDAY will stop using this context in future conversations.'}
+		variant="destructive"
+		confirmLabel="Forget"
+		onconfirm={confirmDelete}
+		oncancel={cancelDelete}
+	/>
+
+	<Dialog
+		bind:open={clearAllDialogOpen}
+		title="Forget every saved memory?"
+		description="This cannot be undone. Your conversations will not be deleted."
+		variant="destructive"
+		confirmLabel="Clear all"
+		onconfirm={confirmClearAll}
+	/>
 </div>

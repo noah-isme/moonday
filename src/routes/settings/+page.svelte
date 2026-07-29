@@ -5,6 +5,7 @@
 	import { voiceStore } from '$lib/stores/voice.svelte';
 	import CharacterSelector from '$lib/components/CharacterSelector.svelte';
 	import ProviderSelector from '$lib/components/ProviderSelector.svelte';
+	import Dialog from '$lib/components/Dialog.svelte';
 	import { CircleCheck, TriangleAlert } from 'lucide-svelte';
 
 	let { data, form } = $props<{
@@ -13,6 +14,7 @@
 	}>();
 
 	let isSubmitting = $state(false);
+	let clearDataDialogOpen = $state(false);
 	let expandedSections = $state({
 		profile: true,
 		companion: false,
@@ -185,12 +187,11 @@
 	}
 
 	function handleClearData() {
-		const verified = confirm(
-			'WARNING: This will permanently wipe all local storage data, including your conversation logs, check-in history, and saved memories. This action cannot be undone.\n\nDo you want to proceed?'
-		);
-		if (verified) {
-			settingsStore.clearAllData();
-		}
+		clearDataDialogOpen = true;
+	}
+
+	function confirmClearData() {
+		settingsStore.clearAllData();
 	}
 </script>
 
@@ -803,3 +804,12 @@
 		</div>
 	</details>
 </div>
+
+<Dialog
+	bind:open={clearDataDialogOpen}
+	title="Permanently clear all local data?"
+	description="This will wipe your conversation logs, check-in history, and saved memories from this browser. This action cannot be undone."
+	variant="destructive"
+	confirmLabel="Clear everything"
+	onconfirm={confirmClearData}
+/>

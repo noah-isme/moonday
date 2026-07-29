@@ -2,11 +2,14 @@
 	import { voiceStore } from '$lib/stores/voice.svelte';
 	import { settingsStore } from '$lib/stores/settings.svelte';
 	import { onMount } from 'svelte';
+	import Dialog from '$lib/components/Dialog.svelte';
 	import { Mic, Square } from 'lucide-svelte';
 
 	let { onTranscript } = $props<{
 		onTranscript?: (text: string) => void;
 	}>();
+
+	let unsupportedDialogOpen = $state(false);
 
 	// Set up the voice store listener callback hooks when initialized
 	$effect(() => {
@@ -25,7 +28,7 @@
 	function handleVoiceClick() {
 		if (voiceStore.isTranscribing) return;
 		if (!voiceStore.isSupported) {
-			alert('Speech recognition is not supported in this browser. Try Chrome, Safari, or Edge.');
+			unsupportedDialogOpen = true;
 			return;
 		}
 
@@ -68,6 +71,14 @@
 		{/if}
 	</button>
 {/if}
+
+<Dialog
+	bind:open={unsupportedDialogOpen}
+	title="Voice input not supported"
+	description="Speech recognition is not available in this browser. Try Chrome, Safari, or Edge for the best experience."
+	variant="default"
+	confirmLabel="Got it"
+/>
 
 <style>
 	.shadow-cyan-glow {

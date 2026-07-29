@@ -7,7 +7,8 @@
 	import { fade } from 'svelte/transition';
 	import { marked } from 'marked';
 	import { RESPONSE_FEEDBACK_LABELS, type ResponseFeedbackType } from '$lib/types/feedback';
-	import AvatarMoon from './AvatarMoon.svelte';
+	import AvatarMoonStatic from './AvatarMoonStatic.svelte';
+	import Popover from './Popover.svelte';
 	import MoodIcon from './MoodIcon.svelte';
 	import {
 		Bookmark,
@@ -151,7 +152,7 @@
 		>
 			{#if message.role === 'assistant'}
 				<div class="mt-5 h-8 w-8 shrink-0">
-					<AvatarMoon />
+					<AvatarMoonStatic state="idle" />
 				</div>
 			{/if}
 
@@ -264,95 +265,99 @@
 							</button>
 						{/if}
 
-						<div class="relative">
-							<button
-								type="button"
-								onclick={() => {
-									adjustMenuOpen = !adjustMenuOpen;
-									moreMenuOpen = false;
-								}}
-								class="message-action"
-								aria-expanded={adjustMenuOpen}
-							>
-								<SlidersHorizontal size={15} aria-hidden="true" />
-								<span>Adjust response</span>
-								<ChevronDown size={13} aria-hidden="true" />
-							</button>
-							{#if adjustMenuOpen}
-								<div class="message-menu left-0" role="menu" aria-label="Adjust response">
-									{#each responseAdjustments as action (action[0])}
-										<button
-											type="button"
-											role="menuitem"
-											onclick={() => {
-												adjustMenuOpen = false;
-												chatStore.sendMessage(action[1]);
-											}}
-											disabled={chatStore.isThinking || chatStore.isStreaming}
-										>
-											{action[0]}
-										</button>
-									{/each}
-								</div>
-							{/if}
-						</div>
+						<Popover bind:open={adjustMenuOpen} placement="bottom-start">
+							{#snippet trigger({
+								onclick,
+								'aria-haspopup': ariaHasPopup,
+								'aria-expanded': ariaExpanded
+							})}
+								<button
+									type="button"
+									{onclick}
+									aria-haspopup={ariaHasPopup}
+									aria-expanded={ariaExpanded}
+									class="message-action"
+								>
+									<SlidersHorizontal size={15} aria-hidden="true" />
+									<span>Adjust response</span>
+									<ChevronDown size={13} aria-hidden="true" />
+								</button>
+							{/snippet}
+							<div class="message-menu" role="menu" aria-label="Adjust response">
+								{#each responseAdjustments as action (action[0])}
+									<button
+										type="button"
+										role="menuitem"
+										onclick={() => {
+											adjustMenuOpen = false;
+											chatStore.sendMessage(action[1]);
+										}}
+										disabled={chatStore.isThinking || chatStore.isStreaming}
+									>
+										{action[0]}
+									</button>
+								{/each}
+							</div>
+						</Popover>
 
-						<div class="relative">
-							<button
-								type="button"
-								onclick={() => {
-									moreMenuOpen = !moreMenuOpen;
-									adjustMenuOpen = false;
-								}}
-								class="icon-button h-8 w-8 text-slate-gray"
-								title="More response actions"
-								aria-label="More response actions"
-								aria-expanded={moreMenuOpen}
-							>
-								<MoreHorizontal size={17} aria-hidden="true" />
-							</button>
-							{#if moreMenuOpen}
-								<div class="message-menu right-0" role="menu" aria-label="More response actions">
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() =>
-											voiceStore.isSpeaking || voiceStore.isPreparingSpeech
-												? voiceStore.stopSpeaking()
-												: voiceStore.speak(message.content)}
-									>
-										{#if voiceStore.isSpeaking || voiceStore.isPreparingSpeech}
-											<VolumeX size={15} aria-hidden="true" />
-											Stop speaking
-										{:else}
-											<Volume2 size={15} aria-hidden="true" />
-											Speak response
-										{/if}
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() => chatStore.branchConversation(message.id)}
-									>
-										<GitBranch size={15} aria-hidden="true" />
-										Branch here
-									</button>
-									{#if message.persisted}
-										<button
-											type="button"
-											role="menuitem"
-											onclick={() => {
-												feedbackOpen = !feedbackOpen;
-												moreMenuOpen = false;
-											}}
-										>
-											<ThumbsDown size={15} aria-hidden="true" />
-											Needs work
-										</button>
+						<Popover bind:open={moreMenuOpen} placement="bottom-end">
+							{#snippet trigger({
+								onclick,
+								'aria-haspopup': ariaHasPopup,
+								'aria-expanded': ariaExpanded
+							})}
+								<button
+									type="button"
+									{onclick}
+									aria-haspopup={ariaHasPopup}
+									aria-expanded={ariaExpanded}
+									class="icon-button h-8 w-8 text-slate-gray"
+									title="More response actions"
+									aria-label="More response actions"
+								>
+									<MoreHorizontal size={17} aria-hidden="true" />
+								</button>
+							{/snippet}
+							<div class="message-menu" role="menu" aria-label="More response actions">
+								<button
+									type="button"
+									role="menuitem"
+									onclick={() =>
+										voiceStore.isSpeaking || voiceStore.isPreparingSpeech
+											? voiceStore.stopSpeaking()
+											: voiceStore.speak(message.content)}
+								>
+									{#if voiceStore.isSpeaking || voiceStore.isPreparingSpeech}
+										<VolumeX size={15} aria-hidden="true" />
+										Stop speaking
+									{:else}
+										<Volume2 size={15} aria-hidden="true" />
+										Speak response
 									{/if}
-								</div>
-							{/if}
-						</div>
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									onclick={() => chatStore.branchConversation(message.id)}
+								>
+									<GitBranch size={15} aria-hidden="true" />
+									Branch here
+								</button>
+								{#if message.persisted}
+									<button
+										type="button"
+										role="menuitem"
+										onclick={() => {
+											feedbackOpen = !feedbackOpen;
+											moreMenuOpen = false;
+										}}
+									>
+										<ThumbsDown size={15} aria-hidden="true" />
+										Needs work
+									</button>
+								{/if}
+							</div>
+						</Popover>
 					</div>
 
 					{#if feedbackOpen && message.persisted}
@@ -418,9 +423,6 @@
 	}
 
 	.message-menu {
-		position: absolute;
-		z-index: 40;
-		bottom: calc(100% + 0.5rem);
 		display: grid;
 		min-width: 11rem;
 		gap: 0.125rem;
