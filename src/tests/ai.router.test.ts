@@ -9,6 +9,12 @@ describe('AI Router Routing Rules', () => {
 		expect(route.model).toBe('deepseek-chat');
 	});
 
+	it('should route conversation titles to DeepSeek by default', () => {
+		const route = aiRouter.route('conversation_title');
+		expect(route.provider).toBe('deepseek');
+		expect(route.model).toBe('deepseek-chat');
+	});
+
 	it('should route memory_extract to DeepSeek by default', () => {
 		const route = aiRouter.route('memory_extract');
 		expect(route.provider).toBe('deepseek');

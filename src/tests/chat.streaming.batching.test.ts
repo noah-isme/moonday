@@ -7,7 +7,11 @@ function sseBody() {
 	const events = [
 		{ type: 'start', conversationId: 'conv-1', userMessageId: 'u1' },
 		...TOKENS.map((content) => ({ type: 'token', content })),
-		{ type: 'done', assistantMessageId: 'server-assistant-1' }
+		{
+			type: 'done',
+			assistantMessageId: 'server-assistant-1',
+			conversationTitle: 'A useful topic'
+		}
 	];
 	return events.map((e) => `data: ${JSON.stringify(e)}\n`).join('');
 }
@@ -68,6 +72,15 @@ describe('streamed token batching', () => {
 
 		const store = new ChatStore();
 		store.activeId = 'conv-1';
+		store.conversations = [
+			{
+				id: 'conv-1',
+				title: 'Reflections with Friendly MOONDAY',
+				activeCharacterId: 'friendly',
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString()
+			}
+		];
 		store.messages['conv-1'] = [];
 
 		await store.sendMessage('hello');
@@ -77,6 +90,7 @@ describe('streamed token batching', () => {
 
 		// No token may be lost or duplicated, including across the final ID swap.
 		expect(assistant?.content).toBe(TOKENS.join(''));
+		expect(store.activeConversation?.title).toBe('A useful topic');
 
 		// And the whole reply must cost far fewer writes than it has tokens.
 		expect(raf.flushCount()).toBeGreaterThan(0);

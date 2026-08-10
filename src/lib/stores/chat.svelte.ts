@@ -1,5 +1,5 @@
 import { browser } from '$app/environment';
-import { SvelteDate } from 'svelte/reactivity';
+import { SvelteDate, SvelteSet, SvelteURLSearchParams } from 'svelte/reactivity';
 import { characterStore } from './character.svelte';
 import { settingsStore } from './settings.svelte';
 import { uiStore } from '$lib/stores/ui.svelte';
@@ -120,6 +120,8 @@ export class ChatStore {
 	artifacts = $state<ConversationArtifacts | null>(null);
 	lastSentMessage = $state<string | null>(null);
 	isLoading = $state<boolean>(false);
+	hasOlderMessages = $state<Record<string, boolean>>({});
+	loadingOlderConversationId = $state<string | null>(null);
 	private isCreatingConversation = false;
 
 	toggleWebSearch() {
@@ -197,9 +199,11 @@ export class ChatStore {
 			const data = (await response.json()) as {
 				conversations: Conversation[];
 				messages: Record<string, ChatMessage[]>;
+				hasOlderMessages?: Record<string, boolean>;
 			};
 			if (data.conversations.length > 0) {
 				this.conversations = data.conversations;
+				this.hasOlderMessages = data.hasOlderMessages || {};
 				this.messages = Object.fromEntries(
 					Object.entries(data.messages).map(([conversationId, messages]) => [
 						conversationId,
@@ -220,6 +224,47 @@ export class ChatStore {
 			this.error = 'Unable to load saved conversations. Please refresh and try again.';
 		} finally {
 			this.isLoading = false;
+		}
+	}
+
+	async loadOlderMessages(conversationId: string) {
+		if (
+			this.loadingOlderConversationId ||
+			this.hasOlderMessages[conversationId] === false ||
+			!this.messages[conversationId]?.length
+		) {
+			return 0;
+		}
+
+		const earliest = this.messages[conversationId][0];
+		this.loadingOlderConversationId = conversationId;
+		this.error = null;
+		try {
+			const params = new SvelteURLSearchParams({
+				conversationId,
+				before: earliest.createdAt,
+				beforeId: earliest.id,
+				limit: '40'
+			});
+			const response = await fetch(`/api/conversations?${params.toString()}`);
+			if (!response.ok) throw new Error(await this.getResponseError(response));
+			const data = (await response.json()) as { messages: ChatMessage[]; hasMore: boolean };
+			const existingIds = new SvelteSet(this.messages[conversationId].map((message) => message.id));
+			const olderMessages = data.messages
+				.filter((message) => !existingIds.has(message.id))
+				.map((message) => ({ ...message, persisted: true }));
+
+			this.messages[conversationId] = [...olderMessages, ...this.messages[conversationId]];
+			this.hasOlderMessages = {
+				...this.hasOlderMessages,
+				[conversationId]: data.hasMore
+			};
+			return olderMessages.length;
+		} catch (error) {
+			this.error = error instanceof Error ? error.message : 'Unable to load earlier messages.';
+			return 0;
+		} finally {
+			this.loadingOlderConversationId = null;
 		}
 	}
 
@@ -283,6 +328,7 @@ export class ChatStore {
 			const persistedMessages = data.messages.map((message) => ({ ...message, persisted: true }));
 			this.conversations = [data.conversation, ...this.conversations];
 			this.messages[data.conversation.id] = persistedMessages;
+			this.hasOlderMessages = { ...this.hasOlderMessages, [data.conversation.id]: false };
 			this.activeId = data.conversation.id;
 			return data.conversation;
 		} catch (error) {
@@ -306,12 +352,17 @@ export class ChatStore {
 			const data = (await response.json()) as {
 				conversation: Conversation;
 				messages: ChatMessage[];
+				hasMoreMessages?: boolean;
 			};
 			this.conversations = [data.conversation, ...this.conversations];
 			this.messages[data.conversation.id] = data.messages.map((message) => ({
 				...message,
 				persisted: true
 			}));
+			this.hasOlderMessages = {
+				...this.hasOlderMessages,
+				[data.conversation.id]: data.hasMoreMessages ?? false
+			};
 			this.activeId = data.conversation.id;
 			return true;
 		} catch (error) {
@@ -361,6 +412,9 @@ export class ChatStore {
 			);
 			this.conversations = remainingConversations;
 			delete this.messages[id];
+			const remainingPagination = { ...this.hasOlderMessages };
+			delete remainingPagination[id];
+			this.hasOlderMessages = remainingPagination;
 
 			if (this.activeId === id) {
 				this.activeId = remainingConversations[0]?.id ?? null;
@@ -521,6 +575,16 @@ export class ChatStore {
 								if (data.type === 'start') {
 									this.usedMemories = Array.isArray(data.usedMemories) ? data.usedMemories : [];
 									this.adoptServerIds(localConversationId, data.conversationId, data.userMessageId);
+									const startedConversation = this.conversations.find(
+										(conversation) => conversation.id === data.conversationId
+									);
+									if (
+										startedConversation &&
+										typeof data.conversationTitle === 'string' &&
+										data.conversationTitle
+									) {
+										startedConversation.title = data.conversationTitle;
+									}
 									let emotionLabel = 'neutral';
 									let moodScore = 0;
 									if (data.emotion) {
@@ -556,8 +620,13 @@ export class ChatStore {
 										);
 									}
 
-									const conv = this.conversations.find((c) => c.id === this.activeId);
+									const conv = this.conversations.find(
+										(c) => c.id === (data.conversationId || this.activeId)
+									);
 									if (conv) {
+										if (typeof data.conversationTitle === 'string' && data.conversationTitle) {
+											conv.title = data.conversationTitle;
+										}
 										conv.lastEmotionLabel = finalEmotionLabel;
 										conv.lastMoodScore = finalMoodScore;
 										conv.updatedAt = new SvelteDate().toISOString();

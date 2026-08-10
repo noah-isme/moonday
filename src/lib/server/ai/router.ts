@@ -12,7 +12,12 @@ import type {
 } from './types';
 
 export type RoutingTaskType =
-	'daily_chat' | 'memory_extract' | 'reflection_deep' | 'emotional_reason' | 'fallback';
+	| 'daily_chat'
+	| 'conversation_title'
+	| 'memory_extract'
+	| 'reflection_deep'
+	| 'emotional_reason'
+	| 'fallback';
 
 export class AIRouter {
 	private providers: Record<AIProviderName, AIProvider>;
@@ -30,6 +35,7 @@ export class AIRouter {
 
 		this.routes = {
 			daily_chat: { provider: 'deepseek', model: 'deepseek-chat' },
+			conversation_title: { provider: 'deepseek', model: 'deepseek-chat' },
 			memory_extract: { provider: 'deepseek', model: 'deepseek-chat' },
 			reflection_deep: { provider: 'claude', model: 'claude-3-5-sonnet-latest' },
 			emotional_reason: { provider: 'claude', model: 'claude-3-5-sonnet-latest' },

@@ -143,7 +143,9 @@
 {:else}
 	<div
 		transition:fade={{ duration: 200 }}
-		class="my-5 flex w-full {message.role === 'user' ? 'justify-end' : 'justify-start'}"
+		class="chat-message-row my-5 flex w-full {message.role === 'user'
+			? 'justify-end'
+			: 'justify-start'}"
 	>
 		<div
 			class="flex w-full items-start gap-3 {message.role === 'user'
@@ -394,6 +396,12 @@
 {/if}
 
 <style>
+	.chat-message-row {
+		content-visibility: auto;
+		contain: layout paint style;
+		contain-intrinsic-size: auto 160px;
+	}
+
 	:global(.message-action) {
 		display: inline-flex;
 		min-height: 2rem;

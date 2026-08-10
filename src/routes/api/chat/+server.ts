@@ -22,6 +22,12 @@ import { env } from '$env/dynamic/private';
 import { z } from 'zod';
 import { checkRateLimit } from '$lib/server/rateLimiter';
 import { refreshConversationSummary } from '$lib/server/conversations/summary';
+import {
+	conversationTitlePrompt,
+	conversationTitleFromMessage,
+	isAutomaticConversationTitle,
+	normalizeGeneratedConversationTitle
+} from '$lib/server/conversations/title';
 import { buildCoViewerInstructions } from '$lib/server/prompts/co-viewer';
 import { CO_VIEWER_MODES } from '$lib/types/co-viewer';
 
@@ -183,6 +189,58 @@ async function getOrCreateDefaultUser() {
 		user = newUser;
 	}
 	return user;
+}
+
+async function generateAndPersistConversationTitle(
+	conversationId: string,
+	userMessage: string,
+	assistantMessage: string
+) {
+	const fallbackTitle = conversationTitleFromMessage(userMessage);
+	let title = fallbackTitle;
+
+	try {
+		const result = await aiRouter.generateChat('conversation_title', {
+			messages: [
+				{
+					role: 'system',
+					content:
+						'You create short, accurate conversation titles. Follow the requested format exactly.'
+				},
+				{ role: 'user', content: conversationTitlePrompt(userMessage, assistantMessage) }
+			],
+			stream: false,
+			temperature: 0.2,
+			maxTokens: 32
+		});
+		title = normalizeGeneratedConversationTitle(result.content, userMessage);
+
+		try {
+			await db.insert(aiProviderLogs).values({
+				provider: result.provider,
+				model: result.model,
+				inputTokens: result.inputTokens || null,
+				outputTokens: result.outputTokens || null,
+				latencyMs: result.latencyMs || null,
+				requestType: 'conversation_title'
+			});
+		} catch (logError) {
+			console.warn('Unable to record conversation title provider metadata.', logError);
+		}
+	} catch (titleError) {
+		console.warn('Unable to generate an AI conversation title; using local fallback.', titleError);
+	}
+
+	try {
+		await db
+			.update(conversations)
+			.set({ title, updatedAt: new Date() })
+			.where(eq(conversations.id, conversationId));
+		return title;
+	} catch (persistError) {
+		console.warn('Unable to persist the generated conversation title.', persistError);
+		return null;
+	}
 }
 
 // Transient media is base64-encoded and never persisted.
@@ -394,6 +452,8 @@ export const POST: RequestHandler = async (event) => {
 			});
 			conversation = newConv;
 		}
+		const shouldGenerateConversationTitle =
+			!editId && !reroll && isAutomaticConversationTitle(conversation.title);
 
 		// 7. Classify user message emotion or retrieve last user message for reroll
 		let userMessageRecord: {
@@ -402,6 +462,7 @@ export const POST: RequestHandler = async (event) => {
 			emotionLabel: string | null;
 			moodScore: number | null;
 		} | null = null;
+		let conversationTitle: string | null = null;
 		let emotionAnalysis: {
 			primaryEmotion: string;
 			moodScore: number;
@@ -508,7 +569,6 @@ export const POST: RequestHandler = async (event) => {
 		} else {
 			// 7. Classify user message emotion
 			emotionAnalysis = await classifyEmotion(message);
-
 			// 8. Save user message to database
 			const [newMsg] = await db
 				.insert(messages)
@@ -659,6 +719,7 @@ export const POST: RequestHandler = async (event) => {
 								`data: ${JSON.stringify({
 									type: 'start',
 									conversationId: conversation.id,
+									conversationTitle,
 									userMessageId: userMessageRecord!.id,
 									emotion: {
 										primaryEmotion: emotionAnalysis!.primaryEmotion,
@@ -764,7 +825,9 @@ export const POST: RequestHandler = async (event) => {
 										role: 'assistant',
 										content: fullContent,
 										provider: providerVal,
-										model: modelVal
+										model: modelVal,
+										emotionLabel: userMessageRecord!.emotionLabel,
+										moodScore: userMessageRecord!.moodScore
 									})
 									.returning({ id: messages.id });
 								assistantMessageId = assistantMessage.id;
@@ -787,10 +850,20 @@ export const POST: RequestHandler = async (event) => {
 									role: 'assistant',
 									content: fullContent,
 									provider: providerVal,
-									model: modelVal
+									model: modelVal,
+									emotionLabel: userMessageRecord!.emotionLabel,
+									moodScore: userMessageRecord!.moodScore
 								})
 								.returning({ id: messages.id });
 							assistantMessageId = assistantMessage.id;
+						}
+
+						if (shouldGenerateConversationTitle) {
+							conversationTitle = await generateAndPersistConversationTitle(
+								conversation.id,
+								userMessageRecord!.content,
+								fullContent
+							);
 						}
 
 						await refreshConversationSummary(conversation.id);
@@ -827,6 +900,7 @@ export const POST: RequestHandler = async (event) => {
 									pendingMemories,
 									assistantMessageId,
 									conversationId: conversation.id,
+									conversationTitle,
 									userMessageId: userMessageRecord!.id
 								})}\n\n`
 							)
@@ -922,7 +996,9 @@ export const POST: RequestHandler = async (event) => {
 						role: 'assistant',
 						content: chatResult.content,
 						provider: chatResult.provider,
-						model: chatResult.model
+						model: chatResult.model,
+						emotionLabel: userMessageRecord!.emotionLabel,
+						moodScore: userMessageRecord!.moodScore
 					});
 
 					await tx
@@ -941,8 +1017,18 @@ export const POST: RequestHandler = async (event) => {
 					role: 'assistant',
 					content: chatResult.content,
 					provider: chatResult.provider,
-					model: chatResult.model
+					model: chatResult.model,
+					emotionLabel: userMessageRecord.emotionLabel,
+					moodScore: userMessageRecord.moodScore
 				});
+			}
+
+			if (shouldGenerateConversationTitle) {
+				conversationTitle = await generateAndPersistConversationTitle(
+					conversation.id,
+					userMessageRecord.content,
+					chatResult.content
+				);
 			}
 
 			await refreshConversationSummary(conversation.id);
@@ -972,6 +1058,7 @@ export const POST: RequestHandler = async (event) => {
 
 			return json({
 				conversationId: conversation.id,
+				conversationTitle,
 				message: {
 					role: 'assistant' as const,
 					content: chatResult.content

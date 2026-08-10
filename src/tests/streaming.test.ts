@@ -7,6 +7,9 @@ import { GroqProvider } from '../lib/server/ai/providers/groq';
 import { POST as chatPOST } from '../routes/api/chat/+server';
 import { aiRouter } from '../lib/server/ai/router';
 import type { ChatStreamChunk, GenerateChatResult } from '../lib/server/ai/types';
+import { db } from '../lib/server/db/client';
+import { messages } from '../lib/server/db/schema';
+import { eq } from 'drizzle-orm';
 
 function createMockChatEvent(request: Request): RequestEvent<Record<string, string>, '/api/chat'> {
 	return {
@@ -281,6 +284,13 @@ describe.skipIf(!databaseAvailable)('SvelteKit POST /api/chat SSE endpoint', () 
 		}
 
 		vi.spyOn(aiRouter, 'generateChat').mockImplementation(async (taskType, options) => {
+			if (taskType === 'conversation_title') {
+				return {
+					content: 'Testing SSE Streaming',
+					provider: 'deepseek' as const,
+					model: 'deepseek-chat'
+				};
+			}
 			if (options.stream) {
 				return mockGenerator() as unknown as AsyncGenerator<
 					ChatStreamChunk,
@@ -340,9 +350,26 @@ describe.skipIf(!databaseAvailable)('SvelteKit POST /api/chat SSE endpoint', () 
 		expect(parsedEvents).toContainEqual(
 			expect.objectContaining({
 				type: 'done',
+				conversationTitle: 'Testing SSE Streaming',
 				savedMemory: expect.any(Boolean),
 				assistantMessageId: expect.any(String)
 			})
 		);
+
+		const startEvent = parsedEvents.find(
+			(event) => (event as { type?: string }).type === 'start'
+		) as { emotion: { primaryEmotion: string; moodScore: number } };
+		const doneEvent = parsedEvents.find(
+			(event) => (event as { type?: string }).type === 'done'
+		) as { assistantMessageId: string };
+		const [persistedAssistant] = await db
+			.select()
+			.from(messages)
+			.where(eq(messages.id, doneEvent.assistantMessageId))
+			.limit(1);
+
+		expect(persistedAssistant.role).toBe('assistant');
+		expect(persistedAssistant.emotionLabel).toBe(startEvent.emotion.primaryEmotion);
+		expect(persistedAssistant.moodScore).toBe(startEvent.emotion.moodScore);
 	});
 });

@@ -1,14 +1,72 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, lt, or } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { characterProfiles, conversations, messages, users } from '$lib/server/db/schema';
+import { hydrateAssistantEmotions } from '$lib/server/conversations/emotion';
 import { z } from 'zod';
 
-export const GET: RequestHandler = async () => {
+const INITIAL_MESSAGE_LIMIT = 40;
+
+async function getMessagePage(
+	conversationId: string,
+	before?: Date,
+	beforeId?: string,
+	limit = INITIAL_MESSAGE_LIMIT
+) {
+	const conditions = [eq(messages.conversationId, conversationId)];
+	if (before) {
+		conditions.push(
+			beforeId
+				? or(
+						lt(messages.createdAt, before),
+						and(eq(messages.createdAt, before), lt(messages.id, beforeId))
+					)!
+				: lt(messages.createdAt, before)
+		);
+	}
+
+	const rows = await db
+		.select()
+		.from(messages)
+		.where(and(...conditions))
+		.orderBy(desc(messages.createdAt), desc(messages.id))
+		.limit(limit + 1);
+	const hasMore = rows.length > limit;
+	const page = rows.slice(0, limit).reverse();
+	return { messages: hydrateAssistantEmotions(page), hasMore };
+}
+
+const messagePageSchema = z.object({
+	conversationId: z.string().uuid(),
+	before: z.coerce.date().optional(),
+	beforeId: z.string().uuid().optional(),
+	limit: z.coerce.number().int().min(10).max(100).default(INITIAL_MESSAGE_LIMIT)
+});
+
+export const GET: RequestHandler = async ({ url }) => {
 	try {
 		const [user] = await db.select().from(users).limit(1);
 		if (!user) return json({ conversations: [], messages: {} });
+
+		if (url.searchParams.has('conversationId')) {
+			const input = messagePageSchema.parse(Object.fromEntries(url.searchParams));
+			const [ownedConversation] = await db
+				.select({ id: conversations.id })
+				.from(conversations)
+				.where(and(eq(conversations.id, input.conversationId), eq(conversations.userId, user.id)))
+				.limit(1);
+			if (!ownedConversation) {
+				return json(
+					{ error: { code: 'NOT_FOUND', message: 'Conversation not found.' } },
+					{ status: 404 }
+				);
+			}
+
+			return json(
+				await getMessagePage(input.conversationId, input.before, input.beforeId, input.limit)
+			);
+		}
 
 		const savedConversationRows = await db
 			.select({ conversation: conversations, characterTone: characterProfiles.tone })
@@ -25,22 +83,30 @@ export const GET: RequestHandler = async () => {
 			return json({ conversations: [], messages: {} });
 		}
 
-		const conversationIds = savedConversations.map((conversation) => conversation.id);
-		const savedMessages = await db
-			.select()
-			.from(messages)
-			.where(inArray(messages.conversationId, conversationIds))
-			.orderBy(asc(messages.createdAt));
-
+		const messagePages = await Promise.all(
+			savedConversations.map(
+				async (conversation) => [conversation.id, await getMessagePage(conversation.id)] as const
+			)
+		);
 		const messagesByConversation = Object.fromEntries(
-			savedConversations.map((conversation) => [
-				conversation.id,
-				savedMessages.filter((message) => message.conversationId === conversation.id)
-			])
+			messagePages.map(([conversationId, page]) => [conversationId, page.messages])
+		);
+		const hasOlderMessages = Object.fromEntries(
+			messagePages.map(([conversationId, page]) => [conversationId, page.hasMore])
 		);
 
-		return json({ conversations: savedConversations, messages: messagesByConversation });
+		return json({
+			conversations: savedConversations,
+			messages: messagesByConversation,
+			hasOlderMessages
+		});
 	} catch (error) {
+		if (error instanceof z.ZodError) {
+			return json(
+				{ error: { code: 'VALIDATION_ERROR', message: 'Invalid message page request.' } },
+				{ status: 400 }
+			);
+		}
 		console.error('Failed to load conversations:', error);
 		return json(
 			{
@@ -119,7 +185,15 @@ export const POST: RequestHandler = async ({ request }) => {
 					)
 					.returning();
 			}
-			return json({ conversation, messages: branchMessages }, { status: 201 });
+			const hasMoreMessages = branchMessages.length > INITIAL_MESSAGE_LIMIT;
+			return json(
+				{
+					conversation,
+					messages: branchMessages.slice(-INITIAL_MESSAGE_LIMIT),
+					hasMoreMessages
+				},
+				{ status: 201 }
+			);
 		}
 
 		let character;

@@ -80,6 +80,7 @@
 	// Deliberately not $state: this is read inside the scroll effect below, and
 	// making it reactive would re-run that effect every time the reader scrolls.
 	let stickToBottom = true;
+	let scrollFrame: number | null = null;
 
 	function isNearBottom() {
 		if (!scrollContainer) return true;
@@ -90,7 +91,26 @@
 	}
 
 	function handleMessagesScroll() {
-		stickToBottom = isNearBottom();
+		if (scrollFrame !== null) return;
+		scrollFrame = requestAnimationFrame(() => {
+			scrollFrame = null;
+			stickToBottom = isNearBottom();
+		});
+	}
+
+	async function loadEarlierMessages() {
+		if (!scrollContainer || !chatStore.activeId) return;
+		const conversationId = chatStore.activeId;
+		const previousHeight = scrollContainer.scrollHeight;
+		const previousTop = scrollContainer.scrollTop;
+		const loaded = await chatStore.loadOlderMessages(conversationId);
+		if (!loaded || chatStore.activeId !== conversationId) return;
+
+		await tick();
+		if (scrollContainer) {
+			scrollContainer.scrollTop = previousTop + (scrollContainer.scrollHeight - previousHeight);
+			stickToBottom = false;
+		}
 	}
 
 	// Auto-scroll to bottom of chat
@@ -170,6 +190,7 @@
 	});
 
 	onDestroy(() => {
+		if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
 		// Stop any speech synthesis when leaving chat
 		voiceStore.stopSpeaking();
 	});
@@ -499,8 +520,24 @@
 		<div
 			bind:this={scrollContainer}
 			onscroll={handleMessagesScroll}
-			class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1 scroll-smooth"
+			class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1"
 		>
+			{#if activeConv && chatStore.hasOlderMessages[activeConv.id]}
+				<div class="flex justify-center py-3">
+					<button
+						type="button"
+						onclick={loadEarlierMessages}
+						disabled={chatStore.loadingOlderConversationId === activeConv.id ||
+							chatStore.isStreaming ||
+							chatStore.isThinking}
+						class="rounded-full border border-cyan-glow/15 bg-deep-navy/50 px-4 py-2 text-xs font-semibold text-pale-silver transition-colors hover:border-cyan-glow/40 hover:text-soft-white disabled:cursor-wait disabled:opacity-60"
+					>
+						{chatStore.loadingOlderConversationId === activeConv.id
+							? 'Loading earlier messages…'
+							: 'Load earlier messages'}
+					</button>
+				</div>
+			{/if}
 			{#if showDailyContinuity}
 				<div class="dark-section mx-auto mb-4 max-w-lg rounded-2xl p-4 text-center">
 					<p class="text-xs font-semibold text-pale-silver">A new day, a gentle choice</p>
