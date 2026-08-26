@@ -5,7 +5,7 @@
 	import { voiceStore } from '$lib/stores/voice.svelte';
 	import { MOODS } from '$lib/stores/mood.svelte';
 	import { fade } from 'svelte/transition';
-	import { marked } from 'marked';
+	import { renderSafeMarkdown } from './markdown';
 	import { RESPONSE_FEEDBACK_LABELS, type ResponseFeedbackType } from '$lib/types/feedback';
 	import AvatarMoonStatic from './AvatarMoonStatic.svelte';
 	import Popover from './Popover.svelte';
@@ -91,12 +91,6 @@
 		});
 	}
 
-	// Configure marked options
-	marked.setOptions({
-		breaks: true,
-		gfm: true
-	});
-
 	// Format time helper
 	const formattedTime = $derived.by(() => {
 		try {
@@ -125,7 +119,7 @@
 	const parsedContent = $derived.by(() => {
 		if (message.role === 'assistant' && !isStreamingThis) {
 			try {
-				return marked.parse(message.content) as string;
+				return renderSafeMarkdown(message.content);
 			} catch {
 				return message.content;
 			}

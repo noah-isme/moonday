@@ -80,6 +80,11 @@
 	// Deliberately not $state: this is read inside the scroll effect below, and
 	// making it reactive would re-run that effect every time the reader scrolls.
 	let stickToBottom = true;
+	// Hydrated history can arrive after the first paint. An initial smooth scroll
+	// races the visual layout/font settling and can leave the capture (or a user)
+	// partway through the history. Pin the first populated view immediately; later
+	// messages retain the gentler smooth behavior.
+	let hasCompletedInitialScroll = false;
 	let scrollFrame: number | null = null;
 
 	function isNearBottom() {
@@ -120,11 +125,28 @@
 			// The JS `behavior` option overrides the CSS scroll-behavior that the
 			// reduced-motion block resets, so honour the preference explicitly.
 			const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-			scrollContainer.scrollTo({
-				top: scrollContainer.scrollHeight,
-				behavior: reduceMotion ? 'auto' : behavior
-			});
-			stickToBottom = true;
+			const pinToBottom = () => {
+				if (!scrollContainer) return;
+				if (behavior === 'auto' || reduceMotion) {
+					// Directly assigning scrollTop is deterministic even when a late
+					// child render changes scrollHeight between layout passes.
+					scrollContainer.scrollTop = scrollContainer.scrollHeight;
+				} else {
+					scrollContainer.scrollTo({
+						top: scrollContainer.scrollHeight,
+						behavior: 'smooth'
+					});
+				}
+				stickToBottom = true;
+			};
+
+			pinToBottom();
+			if (behavior === 'auto' || reduceMotion) {
+				// Hydration, Markdown parsing, and webfont layout can settle in
+				// separate frames. Re-pin once more after the next layout pass.
+				await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+				pinToBottom();
+			}
 		}
 	}
 
@@ -136,7 +158,9 @@
 			if (!stickToBottom) return;
 			// Instant while streaming: starting a fresh smooth animation on every frame
 			// makes each one interrupt the last, which is what reads as scroll jank.
-			scrollToBottom(chatStore.isStreaming ? 'auto' : 'smooth');
+			const behavior = chatStore.isStreaming || !hasCompletedInitialScroll ? 'auto' : 'smooth';
+			hasCompletedInitialScroll = true;
+			scrollToBottom(behavior);
 		}
 	});
 

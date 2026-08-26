@@ -37,6 +37,7 @@
 	let dialogRef = $state<HTMLDivElement | null>(null);
 	let previouslyFocused = $state<Element | null>(null);
 	let confirmButtonRef = $state<HTMLButtonElement | null>(null);
+	let dialogWasOpen = $state(false);
 
 	function handleOpen() {
 		if (browser) previouslyFocused = document.activeElement;
@@ -100,7 +101,19 @@
 		if (!browser) return;
 		if (!open) {
 			document.documentElement.classList.remove('overflow-hidden');
+			dialogWasOpen = false;
 			return;
+		}
+		if (!dialogWasOpen) {
+			// Dialogs are commonly opened through a bound `open` prop rather than
+			// the optional trigger snippet. Capture the active control and move
+			// focus into the dialog for both entry paths.
+			previouslyFocused ??= document.activeElement;
+			dialogWasOpen = true;
+			void tick().then(() => {
+				confirmButtonRef?.focus();
+			});
+			document.documentElement.classList.add('overflow-hidden');
 		}
 		document.addEventListener('keydown', handleKeyDown);
 		return () => {
