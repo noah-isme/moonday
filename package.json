@@ -3,8 +3,12 @@
 	"private": true,
 	"version": "0.0.1",
 	"type": "module",
+	"bin": {
+		"moonday": "./src/cli/moonday.ts"
+	},
 	"scripts": {
 		"dev": "vite dev",
+		"moonday": "bun src/cli/moonday.ts",
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",

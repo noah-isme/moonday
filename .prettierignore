@@ -13,5 +13,7 @@ bun.lockb
 /.qwen/
 /.codex/
 /.agents/
+/.claude/
+/graphify-out/
 /playwright-report/
 /test-results/

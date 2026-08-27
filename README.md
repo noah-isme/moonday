@@ -23,12 +23,40 @@ _A cinematic, full-dark reflection space with conversation history, companion co
 ## Current capabilities
 
 - Persistent conversations and server-side chat
+- Terminal client (`moonday`) over the same conversation core
 - Character profiles and adjustable response preferences
 - English/Indonesian response detection and selection
 - Mood check-ins, daily reflection, and memory extraction/recall
 - Response controls such as regenerate, shorter, more practical, and go deeper
 - Browser-native voice input and text-to-speech
 - Multiple AI providers behind a shared abstraction
+
+## Terminal client
+
+Moonday is the assistant; the terminal is just another interface to the same
+core. Conversations started in the terminal appear in the web app and vice
+versa.
+
+```sh
+bun run moonday                      # interactive conversation
+bun run moonday "explain Linux namespaces"
+journalctl -u api -n 100 | bun run moonday "find the likely failure"
+bun run moonday --file ./server.go "explain this handler"
+bun run moonday history              # list conversations
+bun run moonday continue 82f1        # continue by id prefix
+bun run moonday provider             # provider availability
+bun run moonday model                # current model routing
+```
+
+Interactive commands: `/help /new /history /continue /model /provider /memory /clear /exit`.
+
+The CLI runs in **chat mode**: conversation only. Terminal access does not
+imply shell permission — Moonday never reads files, runs commands, or uses
+tools unless you explicitly supply context via stdin or `--file`, and that data
+is treated as untrusted, transient context (never saved, never turned into
+memories). See [ADR 0005](docs/adr/0005-terminal-client-shared-core.md).
+
+To put `moonday` on your PATH, run `bun link` in the project root.
 
 ## Technology
 
@@ -64,3 +92,13 @@ bun run lint
 MOONDAY is not intended to become a public character marketplace. Its focus is one person’s private, reliable companion experience: a small moon on the screen that listens, remembers what matters, and helps make the day easier to understand.
 
 For planned work, see the [product backlog](docs/product-backlog.md) and the [Thoughtful Co-Viewer concept](docs/thoughtful-co-viewer.md).
+
+## Project documentation
+
+- [PRD](PRD.md) — why MOONDAY exists, its users, requirements, success criteria, and non-goals.
+- [Architecture](ARCHITECTURE.md) — the implemented system, boundaries, data flow, and operational shape.
+- [Architecture decisions](docs/adr/README.md) — durable technical and privacy constraints.
+- [Design](DESIGN.md) — interface behavior, visual language, content, motion, and accessibility.
+- [Agent instructions](AGENTS.md) — how coding agents should work in this repository.
+- [Roadmap](ROADMAP.md) — forward-looking product and engineering priorities.
+- [TODO](TODO.md) — the short executable work queue.

@@ -10,15 +10,21 @@ if (!connectionString) {
 	throw new Error('DATABASE_URL environment variable is not set');
 }
 
-export const client = postgres(connectionString);
+// The terminal client keeps stdout clean for conversational output; migration
+// notices stay visible for the web app and scripts.
+const quiet = !!process.env.MOONDAY_CLI;
+
+export const client = postgres(connectionString, {
+	...(quiet ? { onnotice: () => {} } : {})
+});
 export const db = drizzle(client, { schema });
 
 // Run migrations on startup (server-side only)
 if (typeof window === 'undefined') {
-	console.log('Checking and running database migrations...');
+	if (!quiet) console.log('Checking and running database migrations...');
 	try {
 		await migrate(db, { migrationsFolder: 'src/lib/server/db/migrations' });
-		console.log('Database migrations verified/completed successfully.');
+		if (!quiet) console.log('Database migrations verified/completed successfully.');
 	} catch (err) {
 		console.error('Failed to run database migrations:', err);
 	}
