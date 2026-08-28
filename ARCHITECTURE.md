@@ -4,23 +4,22 @@
 
 ## System context
 
-MOONDAY is a SvelteKit application with server routes and a PostgreSQL database. The browser owns presentation, local UI state, and optional speech APIs. SvelteKit server code owns provider credentials, prompts, emotional analysis, memory handling, persistence, rate limiting, and external-content fetching.
+MOONDAY is a SvelteKit application with server routes and a PostgreSQL database. The browser owns presentation, local UI state, and optional speech APIs. The shared application core owns conversation semantics, provider routing, memory handling, persistence, context budgeting, errors, and capability policy. SvelteKit primarily owns HTTP transport and web-only request variants.
 
 ```text
 Browser (Svelte pages, stores, voice)
                 |
                 | HTTP / streaming responses
                 v
-SvelteKit routes and API handlers
-        |               |               |
-        v               v               v
-Domain services     AI router       Context tools
-(memory, emotion,   (provider       (URL preview,
-continuity, prompt) adapters)        speech bridge)
-        |               |
-        +-------+-------+
-                v
-      PostgreSQL + pgvector
+SvelteKit transport adapters
+        |                  |
+        | ordinary chat   | web-only variants
+        v                  v
+Conversation engine     edit/reroll/multimodal/search
+        |                  |
+        +--------+---------+
+                 v
+        Capability policy → AI router → PostgreSQL + pgvector
 ```
 
 The terminal client is a second interface over the same core, not a separate
@@ -33,7 +32,7 @@ Terminal (src/cli, Bun)
 Chat application layer (src/lib/server/chat)
         |        turn pipeline, shared user/character profiles
         v
-Domain services + AI router  →  PostgreSQL + pgvector
+Conversation engine + capability policy → AI router → PostgreSQL + pgvector
 ```
 
 - `src/lib/server/chat/turn.ts` runs one client-agnostic chat turn (persist,
@@ -41,11 +40,15 @@ Domain services + AI router  →  PostgreSQL + pgvector
   memories) and yields structured events each client renders in its own idiom.
 - `src/lib/server/chat/profiles.ts` resolves the local user and character
   profiles for both the web route and the CLI.
+- `src/lib/server/capabilities/` is the deny-by-default policy boundary. Tool
+  requests are rejected unless the trusted caller explicitly supplies the
+  required capabilities.
 - `src/cli/` contains only terminal concerns: argument parsing, the REPL,
   stdin/file context collection, stdout streaming, and process lifecycle.
-- Chat mode is the only capability mode: no shell, no arbitrary filesystem
-  access, no tools. Piped stdin and `--file` are transient, untrusted context —
-  never persisted, never fed to memory extraction. See ADR 0005.
+- Ordinary chat has no shell, arbitrary filesystem, browser, tool, or
+  device-control capabilities. Piped stdin and `--file` are explicit,
+  transient, untrusted context — never persisted, never fed to memory
+  extraction. See ADR 0005 and ADR 0006.
 
 ## Runtime boundaries
 
@@ -60,7 +63,12 @@ Domain services + AI router  →  PostgreSQL + pgvector
 ### SvelteKit server
 
 - `src/routes/api/` exposes chat, conversation, mood, memory, reflection, journal, feedback, speech, transcription, and context-preview endpoints.
+- Ordinary `/api/chat` requests adapt the shared conversation engine to SSE or
+  JSON. Edit, reroll, multimodal, co-viewer, and explicit web-search requests
+  remain web-only variants at this boundary.
 - `src/lib/server/ai/` defines shared chat types, provider adapters, routing, retry/fallback behavior, and local embeddings.
+- `src/lib/server/config/` parses a framework-neutral configuration snapshot;
+  only `config/runtime.ts` knows SvelteKit's private environment adapter.
 - `src/lib/server/prompts/` compiles the stable MOONDAY safety/persona prompt with character and per-request context.
 - `src/lib/server/emotion/` performs constrained, non-diagnostic classification.
 - `src/lib/server/memory/` extracts, ranks, saves, and retrieves conservative long-term memories.
@@ -71,25 +79,38 @@ Domain services + AI router  →  PostgreSQL + pgvector
 
 - PostgreSQL with the pgvector extension is the durable store.
 - DeepSeek, Anthropic Claude, Groq, and Kiwi are available through one AI interface; configured availability determines fallback.
-- Xenova `all-MiniLM-L6-v2` runs the current embedding path locally.
+- Hugging Face Transformers `Xenova/all-MiniLM-L6-v2` runs the current
+  embedding path locally. If local inference is unavailable, metadata-only
+  memories remain usable through deterministic lexical retrieval; vector rows
+  can be restored explicitly with `bun run db:backfill-embeddings`.
 - Browser Web Speech APIs provide the default voice experience.
 - Kokoro can provide optional local text-to-speech through a separate Docker service.
-- SearXNG or configured search APIs can support explicit web-search actions.
+- SearXNG or configured search APIs can support explicit, web-authorized web
+  search actions; ordinary terminal chat cannot invoke them.
 
 ## Core request flow
 
-For `POST /api/chat`, the server performs the following logical sequence:
+For an ordinary `POST /api/chat` or CLI turn, the shared conversation engine
+performs the following logical sequence:
 
 1. Validate and rate-limit the request.
 2. Find or create the local user, character, and conversation.
-3. Persist the user message unless the payload is intentionally transient.
+3. Persist the user message. Any stdin/file/link/media context remains model-only
+   and is never copied into that row.
 4. Classify emotional tone using constrained labels.
 5. Retrieve a limited set of relevant, non-sensitive memories.
 6. Compile the MOONDAY safety prompt, character style, conversation summary, recent messages, and explicit context.
 7. Route generation through the provider abstraction and stream when requested.
 8. Persist the assistant response and provider metadata.
 9. Generate a title or refresh the conversation summary when appropriate.
-10. Extract and save only memories that pass conservative rules and user controls.
+10. Extract review-first memory suggestions only when permitted; supplied
+    transient context is excluded.
+
+Cancellation is explicit: after the user row exists, it remains; a partial
+assistant response and its provider log are discarded. The assistant row and
+provider log are written together only after successful provider completion. A
+race after that transaction can leave a complete assistant response even when
+the transport receives no terminal event.
 
 Failures returned to the browser use structured, non-sensitive errors. Provider fallback is limited to retryable availability failures.
 
@@ -109,7 +130,10 @@ Foreign keys use cascade or set-null behavior according to ownership. Conversati
 
 - PostgreSQL is the durable source of truth for user content.
 - Svelte stores are client-side projections and interaction state, not authoritative persistence.
-- Route handlers orchestrate; reusable provider, prompt, memory, emotion, and database logic stays under `src/lib/server/`.
+- The shared conversation engine orchestrates ordinary turns; SvelteKit route
+  handlers adapt transport and retain only web-specific variants. Reusable
+  provider, prompt, memory, emotion, and database logic stays under
+  `src/lib/server/`.
 - AI calls never originate directly from page components or route-specific provider code.
 - Shared media is transient by default and must not silently become long-term memory.
 
@@ -120,18 +144,27 @@ Foreign keys use cascade or set-null behavior according to ownership. Conversati
 - Sensitive memories are excluded from automatic ordinary-chat recall.
 - URL access requires explicit user action and server-side validation.
 - Normal logs should contain provider metadata and operational outcomes, not full private messages.
+- The terminal's normal chat execution context sets shell, filesystem, browser,
+  tools, and device-control capabilities to `false`. Input sources are tracked
+  separately and are always marked untrusted.
 - The current single-local-user model is not safe for public exposure without authentication and tenant isolation.
 
 ## Testing and verification
 
 - Vitest covers domain logic, provider routing/streaming, routes, database behavior, memory, emotion, voice, reflections, and security cases.
 - Playwright covers responsive layout and visual snapshots.
-- `bun run check`, `bun run lint`, `bun run test`, and `bun run test:e2e` are the primary gates.
+- `bun run check`, `bun run lint`, `bun run test`, and `bun run test:e2e` are the primary gates (`bun run test` invokes Vitest; bare `bun test` invokes Bun's unrelated native test runner).
 - Database tests require a reachable PostgreSQL instance and current migrations.
 
 ## Deployment shape
 
 The current supported shape is a private SvelteKit process plus PostgreSQL. Bun is the development package manager and runtime, while application code remains reasonably Node-compatible. Optional PostgreSQL, SearXNG, and Kokoro services are defined in Docker Compose files.
+
+The supported web process uses `@sveltejs/adapter-node`. `bun run start` wraps
+the generated server with `server.mjs`, which defaults `HOST` to `127.0.0.1`
+and `PORT` to `3000`; `src/hooks.server.ts` also rejects non-loopback requests.
+This is intentionally a local-only deployment shape; authentication and tenant
+isolation are still required before any public bind.
 
 ## Architectural constraints
 

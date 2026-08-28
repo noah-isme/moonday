@@ -11,13 +11,14 @@ Architecture Decision Records explain durable constraints: what was decided, why
 
 ## Accepted decisions
 
-| ADR                                                 | Decision                                                |
-| --------------------------------------------------- | ------------------------------------------------------- |
-| [0001](0001-sveltekit-modular-monolith.md)          | Use a SvelteKit modular monolith for the private MVP    |
-| [0002](0002-postgresql-drizzle-pgvector.md)         | Use PostgreSQL, Drizzle, and pgvector for durable state |
-| [0003](0003-ai-provider-abstraction.md)             | Route model calls through a provider abstraction        |
-| [0004](0004-conservative-user-controlled-memory.md) | Make memory conservative, relevant, and user-controlled |
-| [0005](0005-terminal-client-shared-core.md)         | Terminal client of the shared Moonday core              |
+| ADR                                                 | Decision                                                          |
+| --------------------------------------------------- | ----------------------------------------------------------------- |
+| [0001](0001-sveltekit-modular-monolith.md)          | Use a SvelteKit modular monolith for the private MVP              |
+| [0002](0002-postgresql-drizzle-pgvector.md)         | Use PostgreSQL, Drizzle, and pgvector for durable state           |
+| [0003](0003-ai-provider-abstraction.md)             | Route model calls through a provider abstraction                  |
+| [0004](0004-conservative-user-controlled-memory.md) | Make memory conservative, relevant, and user-controlled           |
+| [0005](0005-terminal-client-shared-core.md)         | Terminal client of the shared Moonday core                        |
+| [0006](0006-terminal-hardening-boundaries.md)       | Explicit config, cancellation, capability, and context boundaries |
 
 ## Creating an ADR
 

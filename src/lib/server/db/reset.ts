@@ -3,6 +3,7 @@ import postgres from 'postgres';
 import * as schema from './schema';
 import { sql } from 'drizzle-orm';
 import { seed } from './seed';
+import { safeErrorMessage } from '../security/redaction';
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
@@ -29,6 +30,6 @@ async function reset() {
 }
 
 reset().catch((err) => {
-	console.error('Reset failed:', err);
+	console.error(`Reset failed: ${safeErrorMessage(err)}`);
 	process.exit(1);
 });

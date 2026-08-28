@@ -21,6 +21,7 @@ duplicate it. The rules most likely to be violated by accident:
 ```sh
 bun run dev            # dev server on http://localhost:5180 (port set in vite.config.ts, not 5173)
 bun run build          # production build
+bun run start          # serve the production build on loopback:3000 by default
 bun run preview        # serve the production build
 bun run check          # svelte-check (also runs svelte-kit sync)
 bun run lint           # prettier --check + eslint
@@ -61,8 +62,10 @@ bun run tts:up / tts:up:gpu / tts:down / tts:logs   # Kokoro TTS
 `src/lib/server/ai/providers/`: `claude`, `deepseek`, `groq`, `kiwi`.
 
 Task types: `daily_chat`, `memory_extract`, `reflection_deep`, `emotional_reason`, `fallback`.
-Defaults send `daily_chat` / `memory_extract` / `fallback` to `deepseek-chat`, and
-`reflection_deep` / `emotional_reason` to `claude-3-5-sonnet-latest`.
+Defaults send `daily_chat` / `memory_extract` / `fallback` to the configured
+default, which is `groq / openai/gpt-oss-20b` in the checked-in example. Deeper
+`reflection_deep` / `emotional_reason` tasks prefer the configured Claude model
+when Claude is available, then use the explicit fallback order.
 
 `getProviderForTask()` overrides the configured provider when its API key is missing, falling back in
 the order `groq → kiwi → deepseek → claude`. This means the provider actually used at runtime often
@@ -87,15 +90,17 @@ Per-entity query modules are in `src/lib/server/db/queries/`.
 
 ### Memory and embeddings
 
-`src/lib/server/ai/embeddings.ts` runs `Xenova/all-MiniLM-L6-v2` in-process through
-`@xenova/transformers`, producing the 384-dimension vectors (`EMBEDDING_DIMENSION` in `schema.ts`)
-stored in the pgvector `embedding` column.
+`src/lib/server/ai/embeddings.ts` runs `Xenova/all-MiniLM-L6-v2` in-process through the pinned
+`@huggingface/transformers` package, producing the 384-dimension vectors
+(`EMBEDDING_DIMENSION` in `schema.ts`) stored in the pgvector `embedding` column.
 
 This dependency is **server-only** and must stay that way — it pulls in the ONNX runtime, and
 importing it from client-reachable code would ship that to the browser.
 
-`src/lib/server/memory/` is `extract` / `rank` / `retrieve` / `save`. Retrieval is vector similarity
-with a threshold (default `0.5`) — there is no keyword or lexical search component.
+`src/lib/server/memory/` is `extract` / `rank` / `retrieve` / `save`. Retrieval prefers vector
+similarity with a threshold (default `0.5`) and falls back to deterministic lexical ranking when
+the local embedding runtime is unavailable. Embeddings are optional for metadata-only memories;
+`bun run db:backfill-embeddings` performs explicit indexing later.
 
 ### Server modules
 
@@ -107,7 +112,7 @@ Each of these is small and single-purpose; the directory names are broader than 
 - `prompts/` — `compiler.ts`, `co-viewer.ts`, `index.ts`
 - `tools/browser.ts` — web search via SearXNG, Tavily, or Brave
 - `rateLimiter.ts`
-- `db/encryption.ts` — node `crypto` with `ENCRYPTION_KEY` from private env; server-side only
+- `db/encryption.ts` — node `crypto` with `ENCRYPTION_KEY` from the shared runtime configuration adapter; server-side only
 
 ### Client
 
@@ -158,6 +163,7 @@ keys are all optional individually, but the router needs at least one of `DEEPSE
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
 
 Rules:
+
 - For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.

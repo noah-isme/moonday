@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { z } from 'zod';
 import { deepRead } from '$lib/server/tools/browser';
 import { previewTitle, validatePublicHttpUrl } from '$lib/server/context/url-preview';
+import { createExecutionContext } from '$lib/server/capabilities';
 
 const schema = z.object({ url: z.string().trim().max(2048), confirmed: z.literal(true) });
 
@@ -10,7 +11,10 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		const { url: rawUrl } = schema.parse(await request.json());
 		const url = validatePublicHttpUrl(rawUrl);
-		const markdown = await deepRead(url);
+		const markdown = await deepRead(
+			url,
+			createExecutionContext({ capabilities: { tools: true, browser: true } })
+		);
 		if (!markdown || markdown.startsWith('[System: Failed')) {
 			return json(
 				{

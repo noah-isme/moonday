@@ -2,59 +2,10 @@
 	import type { MoonState } from '$lib/stores/ui.svelte';
 
 	let { state = 'idle' }: { state?: MoonState } = $props();
-
-	const colors = {
-		idle: {
-			glow: 'rgba(167, 139, 250, 0.25)',
-			moon: 'from-amber-100 to-amber-200',
-			border: 'border-violet-500/20'
-		},
-		listening: {
-			glow: 'rgba(34, 211, 238, 0.45)',
-			moon: 'from-cyan-100 to-cyan-300',
-			border: 'border-cyan-400/50'
-		},
-		thinking: {
-			glow: 'rgba(139, 92, 246, 0.4)',
-			moon: 'from-purple-100 to-indigo-300',
-			border: 'border-purple-400/30'
-		},
-		speaking: {
-			glow: 'rgba(254, 240, 138, 0.4)',
-			moon: 'from-yellow-100 to-yellow-300',
-			border: 'border-yellow-400/40'
-		},
-		happy: {
-			glow: 'rgba(254, 240, 138, 0.5)',
-			moon: 'from-yellow-200 to-amber-300',
-			border: 'border-yellow-300/50'
-		},
-		concerned: {
-			glow: 'rgba(96, 165, 250, 0.35)',
-			moon: 'from-sky-100 to-blue-300',
-			border: 'border-blue-400/30'
-		},
-		sleepy: {
-			glow: 'rgba(148, 163, 184, 0.15)',
-			moon: 'from-slate-300 to-slate-500',
-			border: 'border-slate-500/10'
-		}
-	};
-
-	let colorConfig = $derived(colors[state] || colors.idle);
 </script>
 
 <div class="relative flex h-full w-full max-h-[200px] max-w-[200px] items-center justify-center">
-	<div
-		class="absolute inset-0 rounded-full blur-xl transition-colors duration-700 ease-in-out"
-		style="background-color: {colorConfig.glow}; transform: scale(1);"
-	></div>
-
-	<svg
-		viewBox="0 0 100 100"
-		class="relative z-10 h-full w-full"
-		style="filter: drop-shadow(0 10px 15px rgba(0,0,0,0.4));"
-	>
+	<svg viewBox="0 0 100 100" class="relative z-10 h-full w-full">
 		<defs>
 			<radialGradient id="moonGrad-{state}" cx="50%" cy="50%" r="50%" fx="30%" fy="30%">
 				<stop offset="0%" stop-color="#ffffff" />

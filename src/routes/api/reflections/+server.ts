@@ -14,6 +14,7 @@ import {
 import { aiRouter } from '$lib/server/ai/router';
 import { checkRateLimit } from '$lib/server/rateLimiter';
 import { z } from 'zod';
+import { logError } from '$lib/server/logging';
 
 async function getOrCreateDefaultUser() {
 	let [user] = await db.select().from(users).limit(1);
@@ -45,7 +46,10 @@ export const GET: RequestHandler = async () => {
 		const list = await getDailyReflectionsByUserId(user.id);
 		return json(list);
 	} catch (error: unknown) {
-		console.error('Error in GET /api/reflections:', error);
+		logError('reflections.get_failed', error, {
+			route: 'reflections',
+			operation: 'get'
+		});
 		let status = 500;
 		let code = 'INTERNAL_SERVER_ERROR';
 		let message = 'An unexpected error occurred';
@@ -239,7 +243,12 @@ ${dailyMessages.map((m) => `[${m.role}] ${m.content}`).join('\n')}`;
 				.trim();
 			parsedReflection = JSON.parse(jsonText);
 		} catch (parseErr) {
-			console.error('Failed to parse AI reflection JSON:', chatResult.content, parseErr);
+			logError('reflections.invalid_model_output', parseErr, {
+				route: 'reflections',
+				operation: 'parse_model_output',
+				provider: chatResult.provider,
+				model: chatResult.model
+			});
 			throw new Error('AI_INVALID_RESPONSE: AI returned an invalid reflection format.', {
 				cause: parseErr
 			});
@@ -267,7 +276,10 @@ ${dailyMessages.map((m) => `[${m.role}] ${m.content}`).join('\n')}`;
 
 		return json(reflectionRecord, { status: 201 });
 	} catch (error: unknown) {
-		console.error('Error in POST /api/reflections:', error);
+		logError('reflections.post_failed', error, {
+			route: 'reflections',
+			operation: 'post'
+		});
 		let status = 500;
 		let code = 'INTERNAL_SERVER_ERROR';
 		let message = 'An unexpected error occurred';
@@ -362,7 +374,10 @@ export const DELETE: RequestHandler = async ({ request }) => {
 
 		return json({ success: true, deleted });
 	} catch (error: unknown) {
-		console.error('Error in DELETE /api/reflections:', error);
+		logError('reflections.delete_failed', error, {
+			route: 'reflections',
+			operation: 'delete'
+		});
 		let status = 500;
 		let code = 'INTERNAL_SERVER_ERROR';
 		let message = 'An unexpected error occurred';

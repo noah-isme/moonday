@@ -4,6 +4,7 @@ import { gte, sql } from 'drizzle-orm';
 import * as schema from './schema';
 import { aiProviderLogs, responseFeedback } from './schema';
 import { RESPONSE_FEEDBACK_LABELS, type ResponseFeedbackType } from '../../types/feedback';
+import { safeErrorMessage } from '../security/redaction';
 
 /**
  * Read back the two signals MOONDAY already collects but never surfaces:
@@ -135,6 +136,6 @@ async function report() {
 }
 
 report().catch((error) => {
-	console.error('Failed to build report:', error);
+	console.error(`Failed to build report: ${safeErrorMessage(error)}`);
 	process.exit(1);
 });

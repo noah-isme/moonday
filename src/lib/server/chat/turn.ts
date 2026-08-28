@@ -1,22 +1,28 @@
-import { env } from '$env/dynamic/private';
 import { db } from '$lib/server/db';
-import { userProfiles, conversations, messages, aiProviderLogs } from '$lib/server/db/schema';
-import { eq, desc } from 'drizzle-orm';
+import { userProfiles, conversations, messages } from '$lib/server/db/schema';
+import { eq, desc, and } from 'drizzle-orm';
 import { aiRouter } from '$lib/server/ai/router';
-import type { AIProviderName, ChatStreamChunk } from '$lib/server/ai/types';
+import type { AIProviderName, ChatStreamChunk, GenerateChatResult } from '$lib/server/ai/types';
 import { classifyEmotion } from '$lib/server/emotion/classify';
 import { retrieveRelevantMemories } from '$lib/server/memory/retrieve';
 import { extractMemories } from '$lib/server/memory/extract';
 import type { ExtractedMemory } from '$lib/server/memory/types';
 import { buildSystemPrompt, compileUserPersona } from '$lib/server/prompts';
 import { refreshConversationSummary } from '$lib/server/conversations/summary';
-import {
-	conversationTitlePrompt,
-	conversationTitleFromMessage,
-	isAutomaticConversationTitle,
-	normalizeGeneratedConversationTitle
-} from '$lib/server/conversations/title';
 import { getCharacterProfile, getOrCreateDefaultUser } from './profiles';
+import { DEFAULT_CHAT_EXECUTION_CONTEXT, type ExecutionContext } from '$lib/server/capabilities';
+import { getConfig } from '$lib/server/config';
+import { safeErrorMessage } from '$lib/server/security/redaction';
+import { logError, logWarn } from '$lib/server/logging';
+import {
+	ChatTurnCancelled,
+	closeAsyncIterator,
+	generateAndPersistConversationTitle,
+	isAutomaticConversationTitle,
+	nextWithCancellation,
+	persistCompletedAssistantTurn,
+	throwIfCancelled
+} from './lifecycle';
 
 /**
  * Client-agnostic chat turn service. This is the application layer every Moonday
@@ -40,10 +46,16 @@ export type ChatTurnOptions = {
 	transientContext?: string;
 	/** Short label describing the transient context source, e.g. "stdin". */
 	transientContextLabel?: string;
+	/** Use a single non-streaming provider response when the transport requests it. */
+	stream?: boolean;
 	enableMemoryRetrieval?: boolean;
 	enableMemoryExtraction?: boolean;
 	doNotRemember?: boolean;
 	language?: 'auto' | 'en' | 'id';
+	/** Transport cancellation signal. Cancellation never persists partial assistant text. */
+	signal?: AbortSignal;
+	/** Trusted application policy; ordinary chat defaults to deny-all capabilities. */
+	executionContext?: ExecutionContext;
 };
 
 export type ChatTurnError = { code: string; message: string; detail?: string };
@@ -80,20 +92,33 @@ interface ErrorLike {
 export function classifyChatTurnError(error: unknown): ChatTurnError {
 	const e = error as ErrorLike;
 	const message = e?.message || '';
-	const detail = message || String(error);
-	if (/does not exist|not have access|model_not_found|no such model|invalid model/i.test(message)) {
+	const detail = safeErrorMessage(error);
+	if (e?.code === 'INVALID_DEFAULT_PROVIDER' || e?.code === 'INVALID_MODEL') {
 		return {
-			code: 'MODEL_UNAVAILABLE',
-			message:
-				'The configured model is unavailable. Check DEFAULT_AI_MODEL, or override with --model.',
+			code: 'CONFIGURATION_ERROR',
+			message: `Local AI configuration is invalid. ${safeErrorMessage(message)}`,
 			detail
 		};
 	}
-	if (
-		e?.status === 402 ||
-		message.includes('Payment Required') ||
-		message.includes('Insufficient Balance')
-	) {
+	if (e?.code === 'CAPABILITY_DISABLED' || e?.code === 'CAPABILITY_REQUEST_INVALID') {
+		return {
+			code: e.code,
+			message: 'This chat request is not authorized to use that capability.',
+			detail
+		};
+	}
+	// Prefer provider status codes over free-form response text. A provider can
+	// mention an unavailable model in an auth or billing response, but the status
+	// is the more reliable classification signal.
+	if (e?.status === 401 || e?.status === 403) {
+		return {
+			code: 'PROVIDER_AUTH_ERROR',
+			message:
+				'AI provider credentials are missing or invalid. Check the API keys in your .env file.',
+			detail
+		};
+	}
+	if (e?.status === 402) {
 		return {
 			code: 'PROVIDER_BILLING_ERROR',
 			message:
@@ -101,11 +126,33 @@ export function classifyChatTurnError(error: unknown): ChatTurnError {
 			detail
 		};
 	}
-	if (message.includes('API_KEY') || e?.status === 401 || e?.status === 403) {
+	if (e?.status === 404) {
 		return {
-			code: 'PROVIDER_AUTH_ERROR',
+			code: 'MODEL_UNAVAILABLE',
 			message:
-				'AI provider credentials are missing or invalid. Check the API keys in your .env file.',
+				'The configured model or provider endpoint was not found. Check the model setting or override with --model.',
+			detail
+		};
+	}
+	if (e?.status === 429) {
+		return {
+			code: 'AI_PROVIDER_RATE_LIMIT',
+			message: 'AI provider rate limit reached. Please wait a moment before trying again.',
+			detail
+		};
+	}
+	if (e?.status === 504) {
+		return {
+			code: 'AI_PROVIDER_TIMEOUT',
+			message: 'The AI companion is taking too long to respond. Please try again.',
+			detail
+		};
+	}
+	if (e?.status !== undefined && e.status >= 500) {
+		return {
+			code: 'AI_PROVIDER_UNAVAILABLE',
+			message:
+				'The selected AI provider is temporarily unavailable. Check your connection, then retry or choose another provider.',
 			detail
 		};
 	}
@@ -128,18 +175,42 @@ export function classifyChatTurnError(error: unknown): ChatTurnError {
 			detail
 		};
 	}
-	if (message.includes('rate limit') || message.includes('Rate Limit') || e?.status === 429) {
+	if (message.includes('rate limit') || message.includes('Rate Limit')) {
 		return {
 			code: 'AI_PROVIDER_RATE_LIMIT',
 			message: 'AI provider rate limit reached. Please wait a moment before trying again.',
 			detail
 		};
 	}
+	if (message.includes('Payment Required') || message.includes('Insufficient Balance')) {
+		return {
+			code: 'PROVIDER_BILLING_ERROR',
+			message:
+				'The AI provider rejected the request (balance or billing issue). Try another provider with --provider.',
+			detail
+		};
+	}
+	if (message.includes('API_KEY')) {
+		return {
+			code: 'PROVIDER_AUTH_ERROR',
+			message:
+				'AI provider credentials are missing or invalid. Check the API keys in your .env file.',
+			detail
+		};
+	}
+	if (/does not exist|not have access|model_not_found|no such model|invalid model/i.test(message)) {
+		return {
+			code: 'MODEL_UNAVAILABLE',
+			message:
+				'The configured model is unavailable. Check DEFAULT_AI_MODEL, or override with --model.',
+			detail
+		};
+	}
 	if (
-		e?.status === 503 ||
 		message.includes('network error') ||
 		message.includes('fetch failed') ||
-		message.includes('service error')
+		message.includes('service error') ||
+		/\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_)\b/i.test(message)
 	) {
 		return {
 			code: 'AI_PROVIDER_UNAVAILABLE',
@@ -173,58 +244,6 @@ export function classifyChatTurnError(error: unknown): ChatTurnError {
 	return { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected error occurred', detail };
 }
 
-async function generateAndPersistConversationTitle(
-	conversationId: string,
-	userMessage: string,
-	assistantMessage: string
-) {
-	const fallbackTitle = conversationTitleFromMessage(userMessage);
-	let title = fallbackTitle;
-
-	try {
-		const result = await aiRouter.generateChat('conversation_title', {
-			messages: [
-				{
-					role: 'system',
-					content:
-						'You create short, accurate conversation titles. Follow the requested format exactly.'
-				},
-				{ role: 'user', content: conversationTitlePrompt(userMessage, assistantMessage) }
-			],
-			stream: false,
-			temperature: 0.2,
-			maxTokens: 32
-		});
-		title = normalizeGeneratedConversationTitle(result.content, userMessage);
-
-		try {
-			await db.insert(aiProviderLogs).values({
-				provider: result.provider,
-				model: result.model,
-				inputTokens: result.inputTokens || null,
-				outputTokens: result.outputTokens || null,
-				latencyMs: result.latencyMs || null,
-				requestType: 'conversation_title'
-			});
-		} catch (logError) {
-			console.warn('Unable to record conversation title provider metadata.', logError);
-		}
-	} catch (titleError) {
-		console.warn('Unable to generate an AI conversation title; using local fallback.', titleError);
-	}
-
-	try {
-		await db
-			.update(conversations)
-			.set({ title, updatedAt: new Date() })
-			.where(eq(conversations.id, conversationId));
-		return title;
-	} catch (persistError) {
-		console.warn('Unable to persist the generated conversation title.', persistError);
-		return null;
-	}
-}
-
 const HISTORY_WINDOW = 12;
 
 /**
@@ -244,14 +263,41 @@ export async function* runChatTurn(options: ChatTurnOptions): AsyncGenerator<Cha
 		model: requestedModel,
 		transientContext,
 		transientContextLabel = 'stdin',
+		stream = true,
 		enableMemoryRetrieval = true,
 		enableMemoryExtraction,
 		doNotRemember,
-		language
+		language,
+		signal,
+		executionContext = DEFAULT_CHAT_EXECUTION_CONTEXT
 	} = options;
+	let phase: 'prestart' | 'streaming' | 'terminal' = 'prestart';
+
+	const emit = (event: ChatTurnEvent): ChatTurnEvent => {
+		if (phase === 'terminal') {
+			throw new Error('Chat turn emitted an event after its terminal event');
+		}
+		if (event.type === 'start') {
+			if (phase !== 'prestart') throw new Error('Chat turn emitted start out of order');
+			phase = 'streaming';
+		} else if (event.type === 'token' || event.type === 'status') {
+			if (phase !== 'streaming') throw new Error('Chat turn emitted stream data before start');
+		} else if (event.type === 'done') {
+			if (phase !== 'streaming') throw new Error('Chat turn completed before start');
+			phase = 'terminal';
+		} else if (event.type === 'error') {
+			// Setup failures may happen before start; provider/finalization failures
+			// happen after it. Both are terminal and never followed by another event.
+			phase = 'terminal';
+		}
+		return event;
+	};
 
 	try {
+		const runtimeConfig = getConfig();
+		throwIfCancelled(signal);
 		const user = await getOrCreateDefaultUser();
+		throwIfCancelled(signal);
 		const character = await getCharacterProfile(characterId);
 
 		let conversation;
@@ -259,7 +305,7 @@ export async function* runChatTurn(options: ChatTurnOptions): AsyncGenerator<Cha
 			[conversation] = await db
 				.select()
 				.from(conversations)
-				.where(eq(conversations.id, conversationId))
+				.where(and(eq(conversations.id, conversationId), eq(conversations.userId, user.id)))
 				.limit(1);
 		}
 
@@ -281,18 +327,27 @@ export async function* runChatTurn(options: ChatTurnOptions): AsyncGenerator<Cha
 		}
 		const shouldGenerateConversationTitle = isAutomaticConversationTitle(conversation.title);
 
-		const emotionAnalysis = await classifyEmotion(message);
-
 		const [userMessageRecord] = await db
 			.insert(messages)
 			.values({
 				conversationId: conversation.id,
 				role: 'user',
-				content: message,
+				content: message
+			})
+			.returning();
+
+		// The user turn is the durable record of a submitted prompt. Persist it
+		// before any cancellable emotion/provider work so Ctrl+C before the first
+		// token cannot silently erase what the user sent.
+		throwIfCancelled(signal);
+		const emotionAnalysis = await classifyEmotion(message, signal);
+		await db
+			.update(messages)
+			.set({
 				emotionLabel: emotionAnalysis.primaryEmotion,
 				moodScore: emotionAnalysis.moodScore
 			})
-			.returning();
+			.where(eq(messages.id, userMessageRecord.id));
 
 		await db
 			.update(conversations)
@@ -302,12 +357,13 @@ export async function* runChatTurn(options: ChatTurnOptions): AsyncGenerator<Cha
 				updatedAt: new Date()
 			})
 			.where(eq(conversations.id, conversation.id));
+		throwIfCancelled(signal);
 
 		// Memory recall uses the same conservative boundaries as every client:
 		// sensitive memories are never inserted into ordinary chat context.
 		let memoriesContext = '';
 		let usedMemories: Awaited<ReturnType<typeof retrieveRelevantMemories>> = [];
-		if (enableMemoryRetrieval && env.ENABLE_VECTOR_SEARCH !== 'false') {
+		if (enableMemoryRetrieval && runtimeConfig.features.vectorSearch) {
 			usedMemories = await retrieveRelevantMemories(user.id, message);
 			memoriesContext = usedMemories.length
 				? `Relevant memories:\n${usedMemories.map((memory) => `- [${memory.type}] ${memory.content}`).join('\n')}`
@@ -333,8 +389,11 @@ export async function* runChatTurn(options: ChatTurnOptions): AsyncGenerator<Cha
 			if (profile) {
 				userPersona = compileUserPersona(profile);
 			}
-		} catch (err) {
-			console.error('Error fetching/compiling user profile:', err);
+		} catch (error) {
+			logError('chat.profile_load_failed', error, {
+				route: 'chat',
+				operation: 'load_profile'
+			});
 		}
 
 		const baseSystemPrompt = buildSystemPrompt(
@@ -362,15 +421,7 @@ export async function* runChatTurn(options: ChatTurnOptions): AsyncGenerator<Cha
 			}))
 		];
 
-		const streamResult = await aiRouter.generateChat('daily_chat', {
-			messages: chatMessages,
-			provider: requestedProvider,
-			model: requestedModel,
-			stream: true,
-			temperature: character.temperature
-		});
-
-		yield {
+		yield emit({
 			type: 'start',
 			conversationId: conversation.id,
 			userMessageId: userMessageRecord.id,
@@ -379,87 +430,112 @@ export async function* runChatTurn(options: ChatTurnOptions): AsyncGenerator<Cha
 				moodScore: emotionAnalysis.moodScore
 			},
 			usedMemories: usedMemories.map(({ id, title, type }) => ({ id, title, type }))
-		};
+		});
+		throwIfCancelled(signal);
 
-		const iterator = streamResult[Symbol.asyncIterator]();
 		let fullContent = '';
-		let finalResult:
-			| {
-					provider?: AIProviderName;
-					model?: string;
-					inputTokens?: number;
-					outputTokens?: number;
-					latencyMs?: number;
-			  }
-			| undefined = undefined;
+		let finalResult: GenerateChatResult | undefined;
 
-		try {
-			while (true) {
-				const { done, value } = await iterator.next();
-				if (done) {
-					finalResult = value;
-					break;
-				}
-				const chunkVal = value as ChatStreamChunk;
-				if (typeof chunkVal === 'object' && chunkVal !== null) {
-					if (chunkVal.type === 'status') {
-						yield { type: 'status', message: chunkVal.message };
-						continue;
+		if (stream === false) {
+			const result = await aiRouter.generateChat('daily_chat', {
+				messages: chatMessages,
+				provider: requestedProvider,
+				model: requestedModel,
+				stream: false,
+				temperature: character.temperature,
+				executionContext,
+				signal
+			});
+			throwIfCancelled(signal);
+			finalResult = result;
+			fullContent = result.content;
+			if (fullContent) yield emit({ type: 'token', content: fullContent });
+		} else {
+			const streamResult = await aiRouter.generateChat('daily_chat', {
+				messages: chatMessages,
+				provider: requestedProvider,
+				model: requestedModel,
+				stream: true,
+				temperature: character.temperature,
+				executionContext,
+				signal
+			});
+			const iterator = streamResult[Symbol.asyncIterator]();
+			let streamCompleted = false;
+
+			try {
+				while (true) {
+					const { done, value } = await nextWithCancellation(iterator, signal);
+					if (done) {
+						finalResult = value;
+						streamCompleted = true;
+						break;
 					}
-					if (chunkVal.type === 'token') {
-						const chunk = chunkVal.content || '';
-						fullContent += chunk;
-						yield { type: 'token', content: chunk };
-						continue;
+					const chunkVal = value as ChatStreamChunk;
+					if (typeof chunkVal === 'object' && chunkVal !== null) {
+						if (chunkVal.type === 'status') {
+							yield emit({ type: 'status', message: chunkVal.message });
+							continue;
+						}
+						if (chunkVal.type === 'token') {
+							const chunk = chunkVal.content || '';
+							fullContent += chunk;
+							yield emit({ type: 'token', content: chunk });
+							continue;
+						}
 					}
+					const chunk = chunkVal as string;
+					fullContent += chunk;
+					yield emit({ type: 'token', content: chunk });
 				}
-				const chunk = chunkVal as string;
-				fullContent += chunk;
-				yield { type: 'token', content: chunk };
-			}
-		} finally {
-			// Propagate consumer cancellation (Ctrl+C) into the provider generator so
-			// sockets are released; nothing partial is persisted below.
-			if (!finalResult) {
-				await iterator.return?.(undefined as never).catch(() => undefined);
+			} finally {
+				// Consumer cancellation (Ctrl+C or HTTP disconnect) closes the provider
+				// iterator without ever reaching the assistant persistence boundary.
+				if (!streamCompleted) closeAsyncIterator(iterator);
 			}
 		}
 
-		const providerVal = finalResult?.provider || requestedProvider || 'deepseek';
-		const modelVal = finalResult?.model || requestedModel || 'unknown';
-
-		await db.insert(aiProviderLogs).values({
+		const routed =
+			finalResult?.provider && finalResult.model ? undefined : aiRouter.route('daily_chat');
+		const providerVal =
+			finalResult?.provider ||
+			requestedProvider ||
+			routed?.provider ||
+			runtimeConfig.ai.defaultProvider;
+		const modelVal =
+			finalResult?.model || requestedModel || routed?.model || runtimeConfig.ai.defaultModel;
+		const assistantMessage = await persistCompletedAssistantTurn({
+			conversationId: conversation.id,
+			content: fullContent,
 			provider: providerVal,
 			model: modelVal,
-			inputTokens: finalResult?.inputTokens || null,
-			outputTokens: finalResult?.outputTokens || null,
-			latencyMs: finalResult?.latencyMs || null,
-			requestType: 'daily_chat'
+			inputTokens: finalResult?.inputTokens,
+			outputTokens: finalResult?.outputTokens,
+			latencyMs: finalResult?.latencyMs,
+			emotionLabel: emotionAnalysis.primaryEmotion,
+			moodScore: emotionAnalysis.moodScore,
+			signal
 		});
-
-		const [assistantMessage] = await db
-			.insert(messages)
-			.values({
-				conversationId: conversation.id,
-				role: 'assistant',
-				content: fullContent,
-				provider: providerVal,
-				model: modelVal,
-				emotionLabel: userMessageRecord.emotionLabel,
-				moodScore: userMessageRecord.moodScore
-			})
-			.returning({ id: messages.id });
 
 		let conversationTitle: string | null = null;
 		if (shouldGenerateConversationTitle) {
 			conversationTitle = await generateAndPersistConversationTitle(
 				conversation.id,
 				userMessageRecord.content,
-				fullContent
+				fullContent,
+				signal
 			);
 		}
 
-		await refreshConversationSummary(conversation.id);
+		throwIfCancelled(signal);
+		try {
+			await refreshConversationSummary(conversation.id);
+		} catch (summaryError) {
+			if (signal?.aborted) throw summaryError;
+			// A recap is auxiliary bookkeeping; it must not turn a committed reply
+			// into an error that encourages the client to retry and duplicate it.
+			logWarn('chat.summary_refresh_failed', { route: 'chat', operation: 'refresh_summary' });
+		}
 
 		// Memory suggestions are review-first: nothing is stored until the user
 		// accepts it. Transient context (stdin/files) never feeds extraction.
@@ -469,21 +545,26 @@ export async function* runChatTurn(options: ChatTurnOptions): AsyncGenerator<Cha
 			conversation.memoryExtractionEnabled !== false &&
 			doNotRemember !== true &&
 			!transientContext &&
-			env.ENABLE_MEMORY_EXTRACTION !== 'false' &&
+			runtimeConfig.features.memoryExtraction &&
 			emotionAnalysis.shouldStoreMemory
 		) {
 			try {
+				throwIfCancelled(signal);
 				const context = historyRecords.map((h) => ({
 					role: h.role as 'system' | 'user' | 'assistant',
 					content: h.content
 				}));
 				pendingMemories = await extractMemories(message, context);
-			} catch (err) {
-				console.error('Error in memory extraction background task:', err);
+			} catch (error) {
+				if (signal?.aborted) throw error;
+				logError('chat.memory_extraction_failed', error, {
+					route: 'chat',
+					operation: 'extract_memory'
+				});
 			}
 		}
 
-		yield {
+		yield emit({
 			type: 'done',
 			conversationId: conversation.id,
 			conversationTitle,
@@ -492,8 +573,9 @@ export async function* runChatTurn(options: ChatTurnOptions): AsyncGenerator<Cha
 			provider: providerVal,
 			model: modelVal,
 			pendingMemories
-		};
+		});
 	} catch (error) {
-		yield { type: 'error', error: classifyChatTurnError(error) };
+		if (error instanceof ChatTurnCancelled || signal?.aborted) return;
+		yield emit({ type: 'error', error: classifyChatTurnError(error) });
 	}
 }

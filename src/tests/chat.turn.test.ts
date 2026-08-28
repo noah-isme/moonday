@@ -19,6 +19,8 @@ const routerState = vi.hoisted(() => ({
 	} as Record<string, unknown>,
 	tokens: ['Hello', ' world'] as string[],
 	failWith: null as null | { message: string; status?: number },
+	streamFailAfter: null as null | number,
+	streamFailWith: null as null | { message: string; status?: number },
 	hang: false,
 	calls: [] as Array<{ taskType: string; options: Record<string, unknown> }>
 }));
@@ -43,9 +45,16 @@ vi.mock('$lib/server/ai/router', () => {
 		}
 		if (options?.stream) {
 			const tokens = routerState.tokens;
+			const streamFailAfter = routerState.streamFailAfter;
+			const streamFailWith = routerState.streamFailWith;
 			const hang = routerState.hang;
 			return (async function* () {
-				for (const token of tokens) {
+				for (const [index, token] of tokens.entries()) {
+					if (streamFailAfter === index && streamFailWith) {
+						const error = new Error(streamFailWith.message) as Error & { status?: number };
+						error.status = streamFailWith.status;
+						throw error;
+					}
 					if (hang) await new Promise((resolve) => setTimeout(resolve, 25));
 					yield token;
 				}
@@ -112,7 +121,7 @@ vi.mock('$env/dynamic/private', async () => {
 	};
 });
 
-import { runChatTurn, type ChatTurnEvent } from '../lib/server/chat/turn';
+import { classifyChatTurnError, runChatTurn, type ChatTurnEvent } from '../lib/server/chat/turn';
 import { db, client } from '../lib/server/db/client';
 import { users, conversations, messages, memories } from '../lib/server/db/schema';
 import { eq, and, desc } from 'drizzle-orm';
@@ -142,6 +151,8 @@ function resetMocks() {
 	};
 	routerState.tokens = ['Hello', ' world'];
 	routerState.failWith = null;
+	routerState.streamFailAfter = null;
+	routerState.streamFailWith = null;
 	routerState.hang = false;
 	routerState.calls = [];
 	memoryState.relevant = [];
@@ -277,6 +288,83 @@ describe.skipIf(!databaseAvailable)('chat turn service', () => {
 		const assistants = await assistantMessages(conversationId);
 		// Only the greeting — the partial stream was never saved.
 		expect(assistants).toHaveLength(1);
+		const [userMessage] = await db
+			.select()
+			.from(messages)
+			.where(and(eq(messages.conversationId, conversationId), eq(messages.role, 'user')));
+		expect(userMessage).toBeDefined();
+		expect(userMessage.content).toBe('cancel this turn');
+	});
+
+	it('persists the user message when cancelled before the provider yields its first token', async () => {
+		const turn = runChatTurn({ message: 'cancel before first token' });
+		const first = await turn.next();
+		if (first.value?.type !== 'start') throw new Error('expected start event');
+		const conversationId = first.value.conversationId;
+
+		await turn.return(undefined);
+
+		expect(await assistantMessages(conversationId)).toHaveLength(1);
+		const [userMessage] = await db
+			.select()
+			.from(messages)
+			.where(and(eq(messages.conversationId, conversationId), eq(messages.role, 'user')));
+		expect(userMessage).toBeDefined();
+		expect(userMessage.content).toBe('cancel before first token');
+		expect(routerState.calls.some((call) => call.taskType === 'daily_chat')).toBe(false);
+	});
+
+	it('stops a provider read on abort without persisting an assistant response', async () => {
+		routerState.hang = true;
+		const abort = new AbortController();
+		const turn = runChatTurn({ message: 'abort while provider is reading', signal: abort.signal });
+		const first = await turn.next();
+		if (first.value?.type !== 'start') throw new Error('expected start event');
+		const conversationId = first.value.conversationId;
+
+		const pendingToken = turn.next();
+		abort.abort();
+		const result = await pendingToken;
+
+		expect(result.done).toBe(true);
+		expect(await assistantMessages(conversationId)).toHaveLength(1);
+		const userMessages = await db
+			.select()
+			.from(messages)
+			.where(and(eq(messages.conversationId, conversationId), eq(messages.role, 'user')));
+		expect(userMessages).toHaveLength(1);
+		expect(userMessages[0].content).toBe('abort while provider is reading');
+	});
+
+	it('emits one terminal error and discards output when the provider fails after tokens', async () => {
+		routerState.tokens = ['partial', 'unused'];
+		routerState.streamFailAfter = 1;
+		routerState.streamFailWith = { message: 'fetch failed', status: 503 };
+
+		const events = await collectEvents(runChatTurn({ message: 'fail after partial output' }));
+		expect(events.map((event) => event.type)).toEqual(['start', 'token', 'error']);
+		expect(events.at(-1)).toMatchObject({
+			type: 'error',
+			error: { code: 'AI_PROVIDER_UNAVAILABLE' }
+		});
+
+		const start = events[0];
+		if (start?.type !== 'start') throw new Error('expected start event');
+		expect(await assistantMessages(start.conversationId)).toHaveLength(1);
+		const userMessages = await db
+			.select()
+			.from(messages)
+			.where(and(eq(messages.conversationId, start.conversationId), eq(messages.role, 'user')));
+		expect(userMessages).toHaveLength(1);
+		expect(userMessages[0].content).toBe('fail after partial output');
+	});
+
+	it('uses the same turn lifecycle for a non-streaming consumer', async () => {
+		const events = await collectEvents(runChatTurn({ message: 'non streaming', stream: false }));
+
+		expect(events.map((event) => event.type)).toEqual(['start', 'token', 'done']);
+		const dailyChat = routerState.calls.find((call) => call.taskType === 'daily_chat');
+		expect(dailyChat?.options.stream).toBe(false);
 	});
 
 	it('maps provider failures to structured errors and persists nothing', async () => {
@@ -322,5 +410,42 @@ describe('chat mode permission boundaries', () => {
 			expect(source).not.toMatch(/\$lib\/server\/tools/);
 			expect(source).not.toMatch(/executeTool|searchToolsSpecification/);
 		}
+	});
+});
+
+describe('chat error normalization', () => {
+	it.each([
+		[{ status: 401, message: 'unauthorized' }, 'PROVIDER_AUTH_ERROR'],
+		[{ status: 402, message: 'balance exhausted' }, 'PROVIDER_BILLING_ERROR'],
+		[{ status: 404, message: 'not found' }, 'MODEL_UNAVAILABLE'],
+		[{ status: 429, message: 'rate limited' }, 'AI_PROVIDER_RATE_LIMIT'],
+		[{ status: 503, message: 'service unavailable' }, 'AI_PROVIDER_UNAVAILABLE'],
+		[{ status: 504, message: 'gateway timeout' }, 'AI_PROVIDER_TIMEOUT'],
+		[{ message: 'getaddrinfo ENOTFOUND provider.example' }, 'AI_PROVIDER_UNAVAILABLE'],
+		[{ message: 'context length exceeded' }, 'CONTEXT_TOO_LARGE'],
+		[{ code: 'INVALID_DEFAULT_PROVIDER', message: 'unsupported provider' }, 'CONFIGURATION_ERROR'],
+		[{ code: 'CAPABILITY_DISABLED', message: 'shell disabled' }, 'CAPABILITY_DISABLED']
+	])('maps %o to %s', (error, code) => {
+		expect(classifyChatTurnError(error).code).toBe(code);
+	});
+
+	it('redacts provider credentials from diagnostic detail', () => {
+		const normalized = classifyChatTurnError({
+			status: 401,
+			message: 'Authorization: Bearer secret-value and x-api-key=another-secret'
+		});
+
+		expect(normalized.detail).not.toContain('secret-value');
+		expect(normalized.detail).not.toContain('another-secret');
+		expect(normalized.detail).toContain('[REDACTED]');
+	});
+
+	it('prioritizes reliable provider status codes over misleading response text', () => {
+		expect(classifyChatTurnError({ status: 401, message: 'model not found' }).code).toBe(
+			'PROVIDER_AUTH_ERROR'
+		);
+		expect(classifyChatTurnError({ status: 402, message: 'model does not exist' }).code).toBe(
+			'PROVIDER_BILLING_ERROR'
+		);
 	});
 });

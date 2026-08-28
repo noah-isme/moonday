@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { webSearch, fetchFromSearXNG } from '../lib/server/tools/browser';
+import { createExecutionContext } from '../lib/server/capabilities';
+
+const browserContext = createExecutionContext({ capabilities: { tools: true, browser: true } });
 
 vi.mock('$env/dynamic/private', () => {
 	return {
@@ -66,7 +69,7 @@ describe('Browser Tools Search Integration', () => {
 				})
 			} as Response);
 
-		const results = await webSearch('search query');
+		const results = await webSearch('search query', browserContext);
 
 		expect(results).toHaveLength(1);
 		expect(results[0]).toEqual({
@@ -91,7 +94,7 @@ describe('Browser Tools Search Integration', () => {
 				})
 			} as Response);
 
-		const results = await webSearch('query text');
+		const results = await webSearch('query text', browserContext);
 
 		expect(results).toHaveLength(1);
 		expect(results[0]).toEqual({
@@ -108,7 +111,7 @@ describe('Browser Tools Search Integration', () => {
 			.mockRejectedValueOnce(new Error('Tavily error'))
 			.mockRejectedValueOnce(new Error('Brave error'));
 
-		const results = await webSearch('unlucky query');
+		const results = await webSearch('unlucky query', browserContext);
 
 		expect(results).toEqual([]);
 	});

@@ -1,5 +1,14 @@
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { createCliChatExecutionContext, type ExecutionContext } from '../lib/server/capabilities';
+import {
+	DEFAULT_CONTEXT_BYTE_CAP,
+	prepareTransientContext,
+	truncateUtf8,
+	type ContextBudgetOptions,
+	type TransientContextSource,
+	type TransientContextMetadata
+} from '../lib/server/context/budget';
 import { CliError } from './errors';
 
 /**
@@ -11,8 +20,8 @@ import { CliError } from './errors';
  * extraction, and never treated as permission to do anything.
  */
 
-/** Cap for a single context source so a pipe cannot exhaust memory. */
-export const MAX_CONTEXT_BYTES = 100 * 1024;
+/** Cap for a single context source and the combined transient context. */
+export const MAX_CONTEXT_BYTES = DEFAULT_CONTEXT_BYTE_CAP;
 
 const decoder = new TextDecoder();
 
@@ -23,22 +32,30 @@ export type ContextChunk = {
 
 type ReadableLike = AsyncIterable<Uint8Array> & { isTTY?: boolean; pause?: () => void };
 
+type DetailedContextChunk = ContextChunk & {
+	bytesRead: number;
+	/** Known only when the stream ended before the byte cap. */
+	suppliedBytes?: number;
+};
+
 /**
  * Reads piped stdin when stdin is not a TTY. Returns null for an interactive
  * terminal (nothing piped in). Stops consuming once the cap is reached and
  * reports truncation instead of reading unbounded input.
  */
-export async function readPipedStdin(
+async function readPipedStdinDetailed(
 	stream: ReadableLike = process.stdin as ReadableLike,
 	limit = MAX_CONTEXT_BYTES
-): Promise<ContextChunk | null> {
+): Promise<DetailedContextChunk | null> {
 	if (stream.isTTY) return null;
 
 	const parts: Uint8Array[] = [];
 	let received = 0;
+	let observed = 0;
 	let truncated = false;
 
 	for await (const chunk of stream) {
+		observed += chunk.byteLength;
 		const remaining = limit - received;
 		if (remaining <= 0) {
 			truncated = true;
@@ -54,8 +71,21 @@ export async function readPipedStdin(
 	}
 	stream.pause?.();
 
-	const text = decoder.decode(Buffer.concat(parts));
-	return { text, truncated };
+	const decoded = truncateUtf8(decoder.decode(Buffer.concat(parts)), limit);
+	return {
+		text: decoded.text,
+		truncated,
+		bytesRead: decoded.includedBytes,
+		suppliedBytes: truncated ? undefined : observed
+	};
+}
+
+export async function readPipedStdin(
+	stream: ReadableLike = process.stdin as ReadableLike,
+	limit = MAX_CONTEXT_BYTES
+): Promise<ContextChunk | null> {
+	const result = await readPipedStdinDetailed(stream, limit);
+	return result ? { text: result.text, truncated: result.truncated } : null;
 }
 
 function looksBinary(buffer: Uint8Array): boolean {
@@ -67,10 +97,10 @@ function looksBinary(buffer: Uint8Array): boolean {
  * Reads explicitly named files only. Never walks directories, never infers
  * related files, never scans the repository.
  */
-export async function readFileContext(
+async function readFileContextDetailed(
 	filePath: string,
 	limit = MAX_CONTEXT_BYTES
-): Promise<ContextChunk> {
+): Promise<DetailedContextChunk> {
 	const resolved = path.resolve(filePath);
 
 	let info;
@@ -93,10 +123,24 @@ export async function readFileContext(
 			throw new CliError(`Unsupported binary file: ${filePath}`);
 		}
 		const truncated = info.size > limit;
-		return { text: decoder.decode(content.subarray(0, limit)), truncated };
+		const decoded = truncateUtf8(decoder.decode(content), limit);
+		return {
+			text: decoded.text,
+			truncated,
+			bytesRead: decoded.includedBytes,
+			suppliedBytes: info.size
+		};
 	} finally {
 		await handle.close();
 	}
+}
+
+export async function readFileContext(
+	filePath: string,
+	limit = MAX_CONTEXT_BYTES
+): Promise<ContextChunk> {
+	const result = await readFileContextDetailed(filePath, limit);
+	return { text: result.text, truncated: result.truncated };
 }
 
 export type ExplicitContext = {
@@ -105,7 +149,11 @@ export type ExplicitContext = {
 	/** Human label for the source, e.g. "stdin" or "file". */
 	label: string;
 	/** Warnings worth surfacing to the user (e.g. truncation). */
-	notes: string[];
+	notes: readonly string[];
+	/** Structured byte/token accounting for the transient block. */
+	metadata: TransientContextMetadata;
+	/** Normal CLI chat policy; input flags never enable general capabilities. */
+	executionContext: ExecutionContext;
 };
 
 /**
@@ -115,36 +163,41 @@ export type ExplicitContext = {
 export async function gatherExplicitContext(options: {
 	stdin?: ReadableLike;
 	files?: string[];
+	budget?: ContextBudgetOptions;
 }): Promise<ExplicitContext> {
-	const sections: string[] = [];
-	const notes: string[] = [];
-	const labels: string[] = [];
+	const sources: TransientContextSource[] = [];
 
 	if (options.files?.length) {
 		for (const file of options.files) {
-			const { text, truncated } = await readFileContext(file);
-			sections.push(`--- ${path.basename(file)} ---\n${text.trimEnd()}`);
-			if (truncated) {
-				notes.push(`File truncated to ${MAX_CONTEXT_BYTES / 1024}KB: ${file}`);
-			}
+			const result = await readFileContextDetailed(file);
+			sources.push({
+				kind: 'file',
+				name: path.basename(file),
+				text: result.text.trimEnd(),
+				suppliedBytes: result.suppliedBytes,
+				truncated: result.truncated
+			});
 		}
-		labels.push(options.files.length === 1 ? 'file' : 'files');
 	}
 
 	if (options.stdin) {
-		const piped = await readPipedStdin(options.stdin);
+		const piped = await readPipedStdinDetailed(options.stdin);
 		if (piped && piped.text.trim()) {
-			sections.push(piped.text.trimEnd());
-			labels.push('stdin');
-			if (piped.truncated) {
-				notes.push(`stdin truncated to ${MAX_CONTEXT_BYTES / 1024}KB.`);
-			}
+			sources.push({
+				kind: 'stdin',
+				text: piped.text.trimEnd(),
+				suppliedBytes: piped.suppliedBytes,
+				truncated: piped.truncated
+			});
 		}
 	}
 
+	const prepared = prepareTransientContext(sources, options.budget);
 	return {
-		text: sections.length ? sections.join('\n\n') : undefined,
-		label: labels.join(' and ') || 'context',
-		notes
+		...prepared,
+		executionContext: createCliChatExecutionContext({
+			stdin: Boolean(options.stdin && !options.stdin.isTTY),
+			explicitFile: Boolean(options.files?.length)
+		})
 	};
 }

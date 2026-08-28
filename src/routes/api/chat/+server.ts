@@ -1,34 +1,38 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db';
-import {
-	userProfiles,
-	conversations,
-	messages,
-	aiProviderLogs,
-	memories
-} from '$lib/server/db/schema';
+import { userProfiles, conversations, messages, memories } from '$lib/server/db/schema';
 import { eq, and, desc, gt, inArray } from 'drizzle-orm';
-import { aiRouter } from '$lib/server/ai/router';
-import type { ChatStreamChunk } from '$lib/server/ai/types';
+import type { AIProviderName, ChatMessage } from '$lib/server/ai/types';
 import { classifyEmotion } from '$lib/server/emotion/classify';
 import { retrieveRelevantMemories } from '$lib/server/memory/retrieve';
-import { extractMemories } from '$lib/server/memory/extract';
-import type { ExtractedMemory } from '$lib/server/memory/types';
 import { buildSystemPrompt, compileUserPersona } from '$lib/server/prompts';
-import { env } from '$env/dynamic/private';
+import { getConfig } from '$lib/server/config';
+import { DEFAULT_CHAT_EXECUTION_CONTEXT, createExecutionContext } from '$lib/server/capabilities';
 import { z } from 'zod';
 import { checkRateLimit } from '$lib/server/rateLimiter';
-import { refreshConversationSummary } from '$lib/server/conversations/summary';
 import {
-	conversationTitlePrompt,
-	conversationTitleFromMessage,
-	isAutomaticConversationTitle,
-	normalizeGeneratedConversationTitle
-} from '$lib/server/conversations/title';
+	createRequestAbortScope,
+	closeAsyncIterator,
+	throwIfCancelled,
+	type RequestAbortScope
+} from '$lib/server/chat/lifecycle';
+import {
+	runChatVariant,
+	type ChatVariantEvent,
+	type ChatVariantOptions
+} from '$lib/server/chat/variant';
 import { buildCoViewerInstructions } from '$lib/server/prompts/co-viewer';
 import { CO_VIEWER_MODES } from '$lib/types/co-viewer';
+import { isAutomaticConversationTitle } from '$lib/server/conversations/title';
 import { getCharacterProfile, getOrCreateDefaultUser } from '$lib/server/chat/profiles';
+import {
+	classifyChatTurnError,
+	runChatTurn,
+	type ChatTurnEvent,
+	type ChatTurnOptions
+} from '$lib/server/chat/turn';
+import { logError } from '$lib/server/logging';
 
 interface ZodIssueLike {
 	path: Array<string | number>;
@@ -42,58 +46,6 @@ interface RouteErrorLike {
 	name?: string;
 	issues?: ZodIssueLike[];
 	errors?: ZodIssueLike[];
-}
-
-async function generateAndPersistConversationTitle(
-	conversationId: string,
-	userMessage: string,
-	assistantMessage: string
-) {
-	const fallbackTitle = conversationTitleFromMessage(userMessage);
-	let title = fallbackTitle;
-
-	try {
-		const result = await aiRouter.generateChat('conversation_title', {
-			messages: [
-				{
-					role: 'system',
-					content:
-						'You create short, accurate conversation titles. Follow the requested format exactly.'
-				},
-				{ role: 'user', content: conversationTitlePrompt(userMessage, assistantMessage) }
-			],
-			stream: false,
-			temperature: 0.2,
-			maxTokens: 32
-		});
-		title = normalizeGeneratedConversationTitle(result.content, userMessage);
-
-		try {
-			await db.insert(aiProviderLogs).values({
-				provider: result.provider,
-				model: result.model,
-				inputTokens: result.inputTokens || null,
-				outputTokens: result.outputTokens || null,
-				latencyMs: result.latencyMs || null,
-				requestType: 'conversation_title'
-			});
-		} catch (logError) {
-			console.warn('Unable to record conversation title provider metadata.', logError);
-		}
-	} catch (titleError) {
-		console.warn('Unable to generate an AI conversation title; using local fallback.', titleError);
-	}
-
-	try {
-		await db
-			.update(conversations)
-			.set({ title, updatedAt: new Date() })
-			.where(eq(conversations.id, conversationId));
-		return title;
-	} catch (persistError) {
-		console.warn('Unable to persist the generated conversation title.', persistError);
-		return null;
-	}
 }
 
 // Transient media is base64-encoded and never persisted.
@@ -141,8 +93,326 @@ const chatRequestSchema = z.object({
 	language: z.enum(['auto', 'en', 'id']).optional()
 });
 
+function isOrdinaryChatRequest(input: {
+	editId?: string;
+	reroll?: boolean;
+	enableWebSearch?: boolean;
+	coViewerMode?: string;
+	images: unknown[];
+	videos: unknown[];
+	urlContext?: unknown;
+}) {
+	return (
+		!input.editId &&
+		!input.reroll &&
+		!input.enableWebSearch &&
+		!input.coViewerMode &&
+		input.images.length === 0 &&
+		input.videos.length === 0 &&
+		!input.urlContext
+	);
+}
+
+function httpStatusForChatTurnError(code: string) {
+	switch (code) {
+		case 'PROVIDER_BILLING_ERROR':
+			return 402;
+		case 'PROVIDER_AUTH_ERROR':
+			return 401;
+		case 'CONTEXT_TOO_LARGE':
+			return 413;
+		case 'AI_PROVIDER_TIMEOUT':
+			return 504;
+		case 'AI_PROVIDER_RATE_LIMIT':
+			return 429;
+		case 'MODEL_UNAVAILABLE':
+		case 'AI_PROVIDER_UNAVAILABLE':
+			return 503;
+		case 'CAPABILITY_DISABLED':
+		case 'CAPABILITY_REQUEST_INVALID':
+			return 403;
+		case 'CONFIGURATION_ERROR':
+			return 500;
+		default:
+			return 500;
+	}
+}
+
+function webEvent(event: ChatTurnEvent) {
+	// The web store historically receives this transport-only flag. The shared
+	// turn remains the source of truth for pending suggestions and persistence.
+	if (event.type === 'done') return { ...event, savedMemory: false };
+	if (event.type === 'error') {
+		// Details stay on the server/CLI debug path; they can contain provider
+		// response text and are not part of the browser transport contract.
+		return {
+			type: 'error' as const,
+			error: { code: event.error.code, message: event.error.message }
+		};
+	}
+	return event;
+}
+
+function encodeSseEvent(encoder: TextEncoder, event: ChatTurnEvent) {
+	return encoder.encode(`data: ${JSON.stringify(webEvent(event))}\n\n`);
+}
+
+function createSharedTurn(
+	request: Request,
+	options: ChatTurnOptions
+): {
+	turn: AsyncGenerator<ChatTurnEvent, void, unknown>;
+	cancel: () => void;
+	dispose: () => void;
+	isCancelled: () => boolean;
+} {
+	const scope = createRequestAbortScope(request.signal);
+	const turn = runChatTurn({ ...options, signal: scope.signal });
+	const cancel = () => {
+		scope.cancel();
+		closeAsyncIterator(turn);
+	};
+
+	return { turn, cancel, dispose: scope.dispose, isCancelled: scope.isCancelled };
+}
+
+function sharedTurnStream(state: ReturnType<typeof createSharedTurn>) {
+	const encoder = new TextEncoder();
+	let streamClosed = false;
+
+	const stream = new ReadableStream({
+		start(controller) {
+			void (async () => {
+				let terminalSeen = false;
+				try {
+					for await (const event of state.turn) {
+						if (state.isCancelled()) break;
+						if (terminalSeen) break;
+						controller.enqueue(encodeSseEvent(encoder, event));
+						if (event.type === 'done' || event.type === 'error') {
+							terminalSeen = true;
+							break;
+						}
+					}
+				} catch (error) {
+					if (!state.isCancelled() && !streamClosed) {
+						const turnError = classifyChatTurnError(error);
+						controller.enqueue(encodeSseEvent(encoder, { type: 'error', error: turnError }));
+					}
+				} finally {
+					state.dispose();
+					if (!streamClosed) {
+						streamClosed = true;
+						try {
+							controller.close();
+						} catch {
+							// The underlying stream may already be cancelled by the client.
+						}
+					}
+				}
+			})();
+		},
+		cancel() {
+			state.cancel();
+		}
+	});
+
+	return new Response(stream, {
+		headers: {
+			'Content-Type': 'text/event-stream',
+			'Cache-Control': 'no-cache',
+			Connection: 'keep-alive'
+		}
+	});
+}
+
+async function sharedTurnJson(state: ReturnType<typeof createSharedTurn>) {
+	const events: ChatTurnEvent[] = [];
+	try {
+		for await (const event of state.turn) events.push(event);
+	} finally {
+		state.dispose();
+	}
+
+	if (state.isCancelled()) return new Response(null, { status: 499 });
+
+	const terminal = events.at(-1);
+	if (!terminal || terminal.type === 'error') {
+		const error =
+			terminal?.type === 'error'
+				? terminal.error
+				: { code: 'INTERNAL_SERVER_ERROR', message: 'The chat turn ended without a result.' };
+		return json(
+			{ error: { code: error.code, message: error.message } },
+			{
+				status: httpStatusForChatTurnError(error.code)
+			}
+		);
+	}
+	if (terminal.type !== 'done') {
+		return json(
+			{
+				error: { code: 'INTERNAL_SERVER_ERROR', message: 'The chat turn ended without a result.' }
+			},
+			{ status: 500 }
+		);
+	}
+
+	const start = events.find(
+		(event): event is Extract<ChatTurnEvent, { type: 'start' }> => event.type === 'start'
+	);
+	const content = events
+		.filter((event): event is Extract<ChatTurnEvent, { type: 'token' }> => event.type === 'token')
+		.map((event) => event.content)
+		.join('');
+
+	return json({
+		conversationId: terminal.conversationId,
+		conversationTitle: terminal.conversationTitle,
+		message: { role: 'assistant' as const, content },
+		emotion: start?.emotion || { primaryEmotion: 'neutral', moodScore: 0 },
+		savedMemory: false,
+		pendingMemories: terminal.pendingMemories
+	});
+}
+
+type VariantTransportOptions = Omit<ChatVariantOptions, 'signal'>;
+
+function webVariantEvent(event: ChatVariantEvent) {
+	if (event.type === 'done') {
+		return {
+			type: 'done' as const,
+			savedMemory: false,
+			pendingMemories: event.pendingMemories,
+			assistantMessageId: event.assistantMessageId,
+			conversationId: event.conversationId,
+			conversationTitle: event.conversationTitle,
+			userMessageId: event.userMessageId
+		};
+	}
+	if (event.type === 'error') {
+		return {
+			type: 'error' as const,
+			error: { code: event.error.code, message: event.error.message }
+		};
+	}
+	return event;
+}
+
+function encodeVariantSseEvent(encoder: TextEncoder, event: ChatVariantEvent) {
+	return encoder.encode(`data: ${JSON.stringify(webVariantEvent(event))}\n\n`);
+}
+
+function variantStream(scope: RequestAbortScope, options: VariantTransportOptions) {
+	const encoder = new TextEncoder();
+	const turn = runChatVariant({ ...options, signal: scope.signal });
+	let streamClosed = false;
+
+	const stream = new ReadableStream({
+		start(controller) {
+			void (async () => {
+				let terminalSeen = false;
+				try {
+					for await (const event of turn) {
+						if (scope.isCancelled() || terminalSeen) break;
+						controller.enqueue(encodeVariantSseEvent(encoder, event));
+						if (event.type === 'done' || event.type === 'error') {
+							terminalSeen = true;
+							break;
+						}
+					}
+				} catch (error) {
+					if (!scope.isCancelled() && !terminalSeen && !streamClosed) {
+						controller.enqueue(
+							encodeVariantSseEvent(encoder, {
+								type: 'error',
+								error: classifyChatTurnError(error)
+							})
+						);
+					}
+				} finally {
+					scope.dispose();
+					if (!streamClosed) {
+						streamClosed = true;
+						try {
+							controller.close();
+						} catch {
+							// The underlying stream may already be cancelled by the client.
+						}
+					}
+				}
+			})();
+		},
+		cancel() {
+			scope.cancel();
+			closeAsyncIterator(turn);
+			scope.dispose();
+		}
+	});
+
+	return new Response(stream, {
+		headers: {
+			'Content-Type': 'text/event-stream',
+			'Cache-Control': 'no-cache',
+			Connection: 'keep-alive'
+		}
+	});
+}
+
+async function variantJson(scope: RequestAbortScope, options: VariantTransportOptions) {
+	const events: ChatVariantEvent[] = [];
+	try {
+		for await (const event of runChatVariant({ ...options, signal: scope.signal })) {
+			events.push(event);
+		}
+	} finally {
+		scope.dispose();
+	}
+
+	if (scope.isCancelled()) return new Response(null, { status: 499 });
+	const terminal = events.at(-1);
+	if (!terminal || terminal.type === 'error') {
+		const error =
+			terminal?.type === 'error'
+				? terminal.error
+				: { code: 'INTERNAL_SERVER_ERROR', message: 'The chat turn ended without a result.' };
+		return json(
+			{ error: { code: error.code, message: error.message } },
+			{ status: httpStatusForChatTurnError(error.code) }
+		);
+	}
+	if (terminal.type !== 'done') {
+		return json(
+			{
+				error: { code: 'INTERNAL_SERVER_ERROR', message: 'The chat turn ended without a result.' }
+			},
+			{ status: 500 }
+		);
+	}
+
+	const start = events.find(
+		(event): event is Extract<ChatVariantEvent, { type: 'start' }> => event.type === 'start'
+	);
+	const content = events
+		.filter(
+			(event): event is Extract<ChatVariantEvent, { type: 'token' }> => event.type === 'token'
+		)
+		.map((event) => event.content)
+		.join('');
+
+	return json({
+		conversationId: terminal.conversationId,
+		conversationTitle: terminal.conversationTitle,
+		message: { role: 'assistant' as const, content },
+		emotion: start?.emotion || { primaryEmotion: 'neutral', moodScore: 0 },
+		savedMemory: false,
+		pendingMemories: terminal.pendingMemories
+	});
+}
+
 export const POST: RequestHandler = async (event) => {
 	const { request } = event;
+	let variantAbortScope: RequestAbortScope | undefined;
 	try {
 		// 1. Size limit check
 		const contentLength = request.headers.get('content-length');
@@ -206,12 +476,8 @@ export const POST: RequestHandler = async (event) => {
 			urlContext,
 			language
 		} = validated;
-		const hasKiwiKey = !!(
-			env.KIWI_API_KEY ||
-			process.env.KIWI_API_KEY ||
-			env.KIWILLM_API_KEY ||
-			process.env.KIWILLM_API_KEY
-		);
+		const config = getConfig();
+		const hasKiwiKey = Boolean(config.ai.providers.kiwi.apiKey);
 		if (videos.length && !hasKiwiKey) {
 			return json(
 				{
@@ -235,7 +501,7 @@ export const POST: RequestHandler = async (event) => {
 				{ status: 503 }
 			);
 		}
-		if (images.length && requestProvider !== 'kiwi' && !env.ANTHROPIC_API_KEY) {
+		if (images.length && requestProvider !== 'kiwi' && !config.ai.providers.claude.apiKey) {
 			return json(
 				{
 					error: {
@@ -273,11 +539,52 @@ export const POST: RequestHandler = async (event) => {
 			);
 		}
 
+		// Ordinary conversation turns use the same application service as the CLI.
+		// The branch below remains the web-only variant path for edit, reroll,
+		// multimodal, co-viewer, and web-search requests.
+		if (
+			isOrdinaryChatRequest({
+				editId,
+				reroll,
+				enableWebSearch,
+				coViewerMode,
+				images,
+				videos,
+				urlContext
+			})
+		) {
+			const sharedTurn = createSharedTurn(request, {
+				conversationId,
+				message,
+				characterId,
+				provider: requestProvider,
+				stream: stream !== false,
+				enableMemoryRetrieval: true,
+				enableMemoryExtraction,
+				doNotRemember,
+				language,
+				executionContext: DEFAULT_CHAT_EXECUTION_CONTEXT
+			});
+
+			return stream === false ? sharedTurnJson(sharedTurn) : sharedTurnStream(sharedTurn);
+		}
+
+		// Variant requests can spend significant time preparing history, media, and
+		// prompts before provider invocation. Bind the transport signal first so a
+		// disconnect cannot leave preparation running without cancellation.
+		variantAbortScope = createRequestAbortScope(request.signal);
+		if (variantAbortScope.isCancelled()) {
+			variantAbortScope.dispose();
+			return new Response(null, { status: 499 });
+		}
+
 		// 4. Get or create user
 		const user = await getOrCreateDefaultUser();
+		throwIfCancelled(variantAbortScope.signal);
 
 		// 5. Get character profile
 		const character = await getCharacterProfile(characterId);
+		throwIfCancelled(variantAbortScope.signal);
 
 		// 6. Get or create conversation
 		let conversation;
@@ -285,7 +592,7 @@ export const POST: RequestHandler = async (event) => {
 			[conversation] = await db
 				.select()
 				.from(conversations)
-				.where(eq(conversations.id, conversationId))
+				.where(and(eq(conversations.id, conversationId), eq(conversations.userId, user.id)))
 				.limit(1);
 		}
 
@@ -305,6 +612,7 @@ export const POST: RequestHandler = async (event) => {
 			});
 			conversation = newConv;
 		}
+		throwIfCancelled(variantAbortScope.signal);
 		const shouldGenerateConversationTitle =
 			!editId && !reroll && isAutomaticConversationTitle(conversation.title);
 
@@ -315,7 +623,6 @@ export const POST: RequestHandler = async (event) => {
 			emotionLabel: string | null;
 			moodScore: number | null;
 		} | null = null;
-		let conversationTitle: string | null = null;
 		let emotionAnalysis: {
 			primaryEmotion: string;
 			moodScore: number;
@@ -330,12 +637,14 @@ export const POST: RequestHandler = async (event) => {
 				.limit(1);
 
 			if (!editedMessage) {
+				variantAbortScope.dispose();
 				return json(
 					{ error: { code: 'NOT_FOUND', message: 'Message to edit not found' } },
 					{ status: 404 }
 				);
 			}
 			if (editedMessage.conversationId !== conversation.id || editedMessage.role !== 'user') {
+				variantAbortScope.dispose();
 				return json(
 					{ error: { code: 'NOT_FOUND', message: 'Message to edit not found' } },
 					{ status: 404 }
@@ -343,7 +652,7 @@ export const POST: RequestHandler = async (event) => {
 			}
 
 			// Run emotion classification on the new message content
-			emotionAnalysis = await classifyEmotion(message);
+			emotionAnalysis = await classifyEmotion(message, variantAbortScope.signal);
 
 			// Start a database transaction
 			await db.transaction(async (tx) => {
@@ -396,6 +705,7 @@ export const POST: RequestHandler = async (event) => {
 					})
 					.where(eq(conversations.id, conversation.id));
 			});
+			throwIfCancelled(variantAbortScope.signal);
 		} else if (reroll) {
 			const [lastUserMessage] = await db
 				.select()
@@ -405,6 +715,7 @@ export const POST: RequestHandler = async (event) => {
 				.limit(1);
 
 			if (!lastUserMessage) {
+				variantAbortScope.dispose();
 				return json(
 					{ error: { code: 'NOT_FOUND', message: 'No user message to reroll' } },
 					{ status: 404 }
@@ -421,7 +732,7 @@ export const POST: RequestHandler = async (event) => {
 			};
 		} else {
 			// 7. Classify user message emotion
-			emotionAnalysis = await classifyEmotion(message);
+			emotionAnalysis = await classifyEmotion(message, variantAbortScope.signal);
 			// 8. Save user message to database
 			const [newMsg] = await db
 				.insert(messages)
@@ -445,16 +756,18 @@ export const POST: RequestHandler = async (event) => {
 				})
 				.where(eq(conversations.id, conversation.id));
 		}
+		throwIfCancelled(variantAbortScope.signal);
 
 		// 9. Retrieve relevant memories (semantic search)
 		let memoriesContext = '';
 		let usedMemories: Awaited<ReturnType<typeof retrieveRelevantMemories>> = [];
-		if (env.ENABLE_VECTOR_SEARCH !== 'false') {
+		if (config.features.vectorSearch) {
 			usedMemories = await retrieveRelevantMemories(user.id, message);
 			memoriesContext = usedMemories.length
 				? `Relevant memories:\n${usedMemories.map((memory) => `- [${memory.type}] ${memory.content}`).join('\n')}`
 				: '';
 		}
+		throwIfCancelled(variantAbortScope.signal);
 
 		// 10. Use a focused, newest-first context window. Fetch one extra record so a
 		// stored recap is only added when it represents earlier context.
@@ -467,6 +780,7 @@ export const POST: RequestHandler = async (event) => {
 			.limit(HISTORY_WINDOW + 1);
 		const hasEarlierHistory = newestHistoryRecords.length > HISTORY_WINDOW;
 		const historyRecords = newestHistoryRecords.slice(0, HISTORY_WINDOW).reverse();
+		throwIfCancelled(variantAbortScope.signal);
 
 		const history = [...historyRecords];
 		if (reroll) {
@@ -490,11 +804,16 @@ export const POST: RequestHandler = async (event) => {
 			if (profile) {
 				userPersona = compileUserPersona(profile);
 			}
-		} catch (err) {
-			console.error('Error fetching/compiling user profile:', err);
+		} catch {
+			logError('chat.variant_profile_load_failed', undefined, {
+				route: 'chat',
+				operation: 'load_variant_profile'
+			});
 		}
+		throwIfCancelled(variantAbortScope.signal);
 
 		if (!userMessageRecord || !emotionAnalysis) {
+			variantAbortScope.dispose();
 			return json(
 				{ error: { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected error occurred' } },
 				{ status: 500 }
@@ -543,442 +862,77 @@ export const POST: RequestHandler = async (event) => {
 					: {})
 			}))
 		];
-		const multimodalProvider =
-			videos.length || (images.length && requestProvider === 'kiwi')
+		const multimodalProvider: AIProviderName | undefined =
+			videos.length > 0 || (images.length > 0 && requestProvider === 'kiwi')
 				? 'kiwi'
-				: images.length
+				: images.length > 0
 					? 'claude'
 					: requestProvider;
+		const executionContext = enableWebSearch
+			? createExecutionContext({ capabilities: { tools: true, browser: true } })
+			: DEFAULT_CHAT_EXECUTION_CONTEXT;
+		const scope = variantAbortScope;
+		if (!scope) throw new Error('Variant request cancellation scope was not initialized.');
 
-		// 12. Invoke LLM through AI Router
-		const shouldStream = stream !== false;
+		const variantOptions: VariantTransportOptions = {
+			conversationId: conversation.id,
+			conversationTitle: conversation.title,
+			userMessageId: userMessageRecord!.id,
+			userMessage: userMessageRecord!.content,
+			emotion: emotionAnalysis!,
+			usedMemories: usedMemories.map(({ id, title, type }) => ({ id, title, type })),
+			chatMessages: chatMessages as ChatMessage[],
+			historyRecords: historyRecords.map((record) => ({
+				role: record.role as 'system' | 'user' | 'assistant',
+				content: record.content
+			})),
+			provider: multimodalProvider,
+			temperature: character.temperature,
+			stream: stream !== false,
+			enableWebSearch: Boolean(enableWebSearch),
+			executionContext,
+			reroll: Boolean(reroll),
+			shouldGenerateConversationTitle,
+			memoryExtractionEnabled: conversation.memoryExtractionEnabled,
+			enableMemoryExtraction,
+			doNotRemember,
+			transientContext: images.length > 0 || videos.length > 0 || Boolean(urlContext)
+		};
 
-		if (shouldStream) {
-			const streamResult = await aiRouter.generateChat('daily_chat', {
-				messages: chatMessages,
-				provider: multimodalProvider,
-				stream: true,
-				temperature: character.temperature,
-				enableWebSearch
-			});
-
-			const encoder = new TextEncoder();
-			const customStream = new ReadableStream({
-				async start(controller) {
-					try {
-						// Send initial metadata event
-						controller.enqueue(
-							encoder.encode(
-								`data: ${JSON.stringify({
-									type: 'start',
-									conversationId: conversation.id,
-									conversationTitle,
-									userMessageId: userMessageRecord!.id,
-									emotion: {
-										primaryEmotion: emotionAnalysis!.primaryEmotion,
-										moodScore: emotionAnalysis!.moodScore
-									},
-									usedMemories: usedMemories.map(({ id, title, type }) => ({ id, title, type }))
-								})}\n\n`
-							)
-						);
-
-						const iterator = streamResult[Symbol.asyncIterator]();
-						let fullContent = '';
-						let finalResult:
-							| {
-									provider?: string;
-									model?: string;
-									inputTokens?: number;
-									outputTokens?: number;
-									latencyMs?: number;
-							  }
-							| undefined = undefined;
-
-						while (true) {
-							const { done, value } = await iterator.next();
-							if (done) {
-								finalResult = value;
-								break;
-							}
-							const chunkVal = value as ChatStreamChunk;
-							if (typeof chunkVal === 'object' && chunkVal !== null) {
-								if (chunkVal.type === 'status') {
-									controller.enqueue(
-										encoder.encode(
-											`data: ${JSON.stringify({
-												type: 'status',
-												message: chunkVal.message
-											})}\n\n`
-										)
-									);
-									continue;
-								} else if (chunkVal.type === 'token') {
-									const chunk = chunkVal.content || '';
-									fullContent += chunk;
-									controller.enqueue(
-										encoder.encode(
-											`data: ${JSON.stringify({
-												type: 'token',
-												content: chunk
-											})}\n\n`
-										)
-									);
-									continue;
-								}
-							}
-							const chunk = chunkVal as string;
-							fullContent += chunk;
-							controller.enqueue(
-								encoder.encode(
-									`data: ${JSON.stringify({
-										type: 'token',
-										content: chunk
-									})}\n\n`
-								)
-							);
-						}
-
-						const providerVal = finalResult?.provider || requestProvider || 'deepseek';
-						const modelVal = finalResult?.model || 'deepseek-chat';
-
-						// Log LLM Call
-						await db.insert(aiProviderLogs).values({
-							provider: providerVal,
-							model: modelVal,
-							inputTokens: finalResult?.inputTokens || null,
-							outputTokens: finalResult?.outputTokens || null,
-							latencyMs: finalResult?.latencyMs || null,
-							requestType: 'daily_chat'
-						});
-
-						let assistantMessageId = '';
-						if (reroll) {
-							await db.transaction(async (tx) => {
-								const [lastAssistantMessage] = await tx
-									.select()
-									.from(messages)
-									.where(
-										and(
-											eq(messages.conversationId, conversation.id),
-											eq(messages.role, 'assistant')
-										)
-									)
-									.orderBy(desc(messages.createdAt))
-									.limit(1);
-
-								if (lastAssistantMessage) {
-									await tx.delete(messages).where(eq(messages.id, lastAssistantMessage.id));
-								}
-
-								const [assistantMessage] = await tx
-									.insert(messages)
-									.values({
-										conversationId: conversation.id,
-										role: 'assistant',
-										content: fullContent,
-										provider: providerVal,
-										model: modelVal,
-										emotionLabel: userMessageRecord!.emotionLabel,
-										moodScore: userMessageRecord!.moodScore
-									})
-									.returning({ id: messages.id });
-								assistantMessageId = assistantMessage.id;
-
-								await tx
-									.update(conversations)
-									.set({
-										lastEmotionLabel: userMessageRecord!.emotionLabel,
-										lastMoodScore: userMessageRecord!.moodScore,
-										updatedAt: new Date()
-									})
-									.where(eq(conversations.id, conversation.id));
-							});
-						} else {
-							// Save assistant message
-							const [assistantMessage] = await db
-								.insert(messages)
-								.values({
-									conversationId: conversation.id,
-									role: 'assistant',
-									content: fullContent,
-									provider: providerVal,
-									model: modelVal,
-									emotionLabel: userMessageRecord!.emotionLabel,
-									moodScore: userMessageRecord!.moodScore
-								})
-								.returning({ id: messages.id });
-							assistantMessageId = assistantMessage.id;
-						}
-
-						if (shouldGenerateConversationTitle) {
-							conversationTitle = await generateAndPersistConversationTitle(
-								conversation.id,
-								userMessageRecord!.content,
-								fullContent
-							);
-						}
-
-						await refreshConversationSummary(conversation.id);
-
-						// Memory suggestions are review-first: nothing is stored until the user accepts it.
-						let pendingMemories: ExtractedMemory[] = [];
-						if (
-							enableMemoryExtraction !== false &&
-							conversation.memoryExtractionEnabled !== false &&
-							doNotRemember !== true &&
-							images.length === 0 &&
-							videos.length === 0 &&
-							!urlContext &&
-							env.ENABLE_MEMORY_EXTRACTION !== 'false' &&
-							emotionAnalysis!.shouldStoreMemory
-						) {
-							try {
-								const context = historyRecords.map((h) => ({
-									role: h.role as 'system' | 'user' | 'assistant',
-									content: h.content
-								}));
-								pendingMemories = await extractMemories(message, context);
-							} catch (err) {
-								console.error('Error in memory extraction background task:', err);
-							}
-						}
-
-						// Send final done event
-						controller.enqueue(
-							encoder.encode(
-								`data: ${JSON.stringify({
-									type: 'done',
-									savedMemory: false,
-									pendingMemories,
-									assistantMessageId,
-									conversationId: conversation.id,
-									conversationTitle,
-									userMessageId: userMessageRecord!.id
-								})}\n\n`
-							)
-						);
-						controller.close();
-					} catch (streamError: unknown) {
-						console.error('Error in chat stream execution:', streamError);
-						let code = 'INTERNAL_SERVER_ERROR';
-						let errMsg = 'An unexpected error occurred during stream generation';
-						const streamRouteError = streamError as RouteErrorLike;
-
-						if (
-							streamRouteError.message?.includes('timeout') ||
-							streamRouteError.message?.includes('Timeout')
-						) {
-							code = 'AI_PROVIDER_TIMEOUT';
-							errMsg = 'The AI companion is taking too long to respond. Please try again.';
-						} else if (
-							streamRouteError.message?.includes('rate limit') ||
-							streamRouteError.message?.includes('Rate Limit') ||
-							streamRouteError.status === 429
-						) {
-							code = 'AI_PROVIDER_RATE_LIMIT';
-							errMsg = 'AI provider rate limit reached. Please wait a moment.';
-						} else if (
-							streamRouteError.status === 503 ||
-							streamRouteError.message?.includes('network error') ||
-							streamRouteError.message?.includes('fetch failed') ||
-							streamRouteError.message?.includes('service error')
-						) {
-							code = 'AI_PROVIDER_UNAVAILABLE';
-							errMsg =
-								'The selected AI provider is temporarily unavailable. Check your connection, then retry or choose another provider in Settings.';
-						}
-
-						controller.enqueue(
-							encoder.encode(
-								`data: ${JSON.stringify({
-									type: 'error',
-									error: { code, message: errMsg }
-								})}\n\n`
-							)
-						);
-						controller.close();
-					}
-				}
-			});
-
-			return new Response(customStream, {
-				headers: {
-					'Content-Type': 'text/event-stream',
-					'Cache-Control': 'no-cache',
-					Connection: 'keep-alive'
-				}
-			});
-		} else {
-			// Non-streaming fallback
-			const chatResult = await aiRouter.generateChat('daily_chat', {
-				messages: chatMessages,
-				provider: multimodalProvider,
-				stream: false,
-				temperature: character.temperature,
-				enableWebSearch
-			});
-
-			// Log LLM Call
-			await db.insert(aiProviderLogs).values({
-				provider: chatResult.provider,
-				model: chatResult.model,
-				inputTokens: chatResult.inputTokens || null,
-				outputTokens: chatResult.outputTokens || null,
-				latencyMs: chatResult.latencyMs || null,
-				requestType: 'daily_chat'
-			});
-
-			if (reroll) {
-				await db.transaction(async (tx) => {
-					const [lastAssistantMessage] = await tx
-						.select()
-						.from(messages)
-						.where(
-							and(eq(messages.conversationId, conversation.id), eq(messages.role, 'assistant'))
-						)
-						.orderBy(desc(messages.createdAt))
-						.limit(1);
-
-					if (lastAssistantMessage) {
-						await tx.delete(messages).where(eq(messages.id, lastAssistantMessage.id));
-					}
-
-					await tx.insert(messages).values({
-						conversationId: conversation.id,
-						role: 'assistant',
-						content: chatResult.content,
-						provider: chatResult.provider,
-						model: chatResult.model,
-						emotionLabel: userMessageRecord!.emotionLabel,
-						moodScore: userMessageRecord!.moodScore
-					});
-
-					await tx
-						.update(conversations)
-						.set({
-							lastEmotionLabel: userMessageRecord!.emotionLabel,
-							lastMoodScore: userMessageRecord!.moodScore,
-							updatedAt: new Date()
-						})
-						.where(eq(conversations.id, conversation.id));
-				});
-			} else {
-				// Save assistant message
-				await db.insert(messages).values({
-					conversationId: conversation.id,
-					role: 'assistant',
-					content: chatResult.content,
-					provider: chatResult.provider,
-					model: chatResult.model,
-					emotionLabel: userMessageRecord.emotionLabel,
-					moodScore: userMessageRecord.moodScore
-				});
-			}
-
-			if (shouldGenerateConversationTitle) {
-				conversationTitle = await generateAndPersistConversationTitle(
-					conversation.id,
-					userMessageRecord.content,
-					chatResult.content
-				);
-			}
-
-			await refreshConversationSummary(conversation.id);
-
-			// Memory suggestions are review-first: nothing is stored until the user accepts it.
-			let pendingMemories: ExtractedMemory[] = [];
-			if (
-				enableMemoryExtraction !== false &&
-				conversation.memoryExtractionEnabled !== false &&
-				doNotRemember !== true &&
-				images.length === 0 &&
-				videos.length === 0 &&
-				!urlContext &&
-				env.ENABLE_MEMORY_EXTRACTION !== 'false' &&
-				emotionAnalysis!.shouldStoreMemory
-			) {
-				try {
-					const context = historyRecords.map((h) => ({
-						role: h.role as 'system' | 'user' | 'assistant',
-						content: h.content
-					}));
-					pendingMemories = await extractMemories(message, context);
-				} catch (err) {
-					console.error('Error in memory extraction background task:', err);
-				}
-			}
-
-			return json({
-				conversationId: conversation.id,
-				conversationTitle,
-				message: {
-					role: 'assistant' as const,
-					content: chatResult.content
-				},
-				emotion: {
-					primaryEmotion: emotionAnalysis!.primaryEmotion,
-					moodScore: emotionAnalysis!.moodScore
-				},
-				savedMemory: false,
-				pendingMemories
-			});
-		}
+		return stream === false
+			? variantJson(scope, variantOptions)
+			: variantStream(scope, variantOptions);
 	} catch (error: unknown) {
-		console.error('Error in chat API route:', error);
-		let status = 500;
-		let code = 'INTERNAL_SERVER_ERROR';
-		let message = 'An unexpected error occurred';
 		const routeError = error as RouteErrorLike;
 
-		if (error instanceof z.ZodError || routeError.name === 'ZodError') {
-			status = 400;
-			code = 'VALIDATION_ERROR';
-			const issues =
-				error instanceof z.ZodError ? error.issues : routeError.issues || routeError.errors || [];
-			message = issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(', ');
-		} else if (routeError.message?.includes('timeout') || routeError.message?.includes('Timeout')) {
-			status = 504;
-			code = 'AI_PROVIDER_TIMEOUT';
-			message = 'The AI companion is taking too long to respond. Please try again.';
-		} else if (
-			routeError.message?.includes('rate limit') ||
-			routeError.message?.includes('Rate Limit') ||
-			routeError.status === 429
-		) {
-			status = 429;
-			code = 'AI_PROVIDER_RATE_LIMIT';
-			message = 'AI provider rate limit reached. Please wait a moment before trying again.';
-		} else if (
-			routeError.status === 503 ||
-			routeError.message?.includes('network error') ||
-			routeError.message?.includes('fetch failed') ||
-			routeError.message?.includes('service error')
-		) {
-			status = 503;
-			code = 'AI_PROVIDER_UNAVAILABLE';
-			message =
-				'The selected AI provider is temporarily unavailable. Check your connection, then retry or choose another provider in Settings.';
-		} else if (
-			routeError.message?.includes('db') ||
-			routeError.message?.includes('database') ||
-			routeError.message?.includes('query') ||
-			routeError.code?.startsWith('PG') ||
-			routeError.message?.includes('drizzle')
-		) {
-			status = 500;
-			code = 'DATABASE_ERROR';
-			message =
-				'A database error occurred. Your history is safe, but we could not complete this action.';
-		} else if (
-			routeError.message?.includes('embedding') ||
-			routeError.message?.includes('Embedding')
-		) {
-			status = 500;
-			code = 'EMBEDDING_ERROR';
-			message = 'Failed to generate embedding for vector search. Please try again.';
+		if (variantAbortScope?.isCancelled()) {
+			variantAbortScope.dispose();
+			return new Response(null, { status: 499 });
 		}
 
-		return json({ error: { code, message } }, { status });
+		if (error instanceof z.ZodError || routeError.name === 'ZodError') {
+			const issues =
+				error instanceof z.ZodError ? error.issues : routeError.issues || routeError.errors || [];
+			return json(
+				{
+					error: {
+						code: 'VALIDATION_ERROR',
+						message: issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(', ')
+					}
+				},
+				{ status: 400 }
+			);
+		}
+
+		variantAbortScope?.dispose();
+		logError('chat.route_failed', error, {
+			route: 'chat',
+			operation: 'post_chat'
+		});
+		const turnError = classifyChatTurnError(error);
+		return json(
+			{ error: { code: turnError.code, message: turnError.message } },
+			{ status: httpStatusForChatTurnError(turnError.code) }
+		);
 	}
 };

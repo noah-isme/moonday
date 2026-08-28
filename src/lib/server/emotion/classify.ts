@@ -1,4 +1,5 @@
 import { aiRouter } from '../ai/router';
+import { logError, logWarn } from '../logging';
 import type { EmotionAnalysis } from './types';
 
 export const EMOTIONS = [
@@ -45,8 +46,8 @@ export function parseEmotionResponse(content: string): EmotionAnalysis {
 		}
 
 		return analysis;
-	} catch (error) {
-		console.error('Failed to parse emotion response:', error);
+	} catch {
+		logWarn('emotion.response_parse_failed', { operation: 'parse' });
 		return {
 			primaryEmotion: 'neutral',
 			moodScore: 0,
@@ -95,7 +96,10 @@ export function classifyEmotionHeuristic(text: string): EmotionAnalysis {
 	};
 }
 
-export async function classifyEmotion(message: string): Promise<EmotionAnalysis> {
+export async function classifyEmotion(
+	message: string,
+	signal?: AbortSignal
+): Promise<EmotionAnalysis> {
 	const systemPrompt = `You are the MOONDAY Emotion Engine.
 Analyze the user's input message and return a JSON object with the following structure:
 {
@@ -120,12 +124,14 @@ Guidelines:
 				{ role: 'system', content: systemPrompt },
 				{ role: 'user', content: message }
 			],
-			temperature: 0.1
+			temperature: 0.1,
+			signal
 		});
 
 		return parseEmotionResponse(result.content);
 	} catch (error) {
-		console.error('Failed to classify emotion, falling back to heuristic:', error);
+		if (signal?.aborted) throw error;
+		logError('emotion.classification_failed', error, { operation: 'classify' });
 		return classifyEmotionHeuristic(message);
 	}
 }

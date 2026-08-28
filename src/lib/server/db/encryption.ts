@@ -1,15 +1,5 @@
 import crypto from 'crypto';
-
-let env: Record<string, unknown> = {};
-
-// Load SvelteKit's dynamic private env asynchronously to avoid static analysis issues in CLI tools like drizzle-kit
-import('$env/dynamic/private')
-	.then((m) => {
-		env = m.env || {};
-	})
-	.catch(() => {
-		// Fallback to process.env under CLI/tests context
-	});
+import { getRuntimeEnvironment } from '../config/runtime';
 
 // A test-only key override to simulate key issues during testing
 let testKeyOverride: string | undefined | null = null;
@@ -34,10 +24,10 @@ function getKey(): string {
 		return testKeyOverride;
 	}
 
-	let key = (env.ENCRYPTION_KEY as string) || process.env.ENCRYPTION_KEY;
+	let key = getRuntimeEnvironment().ENCRYPTION_KEY;
 
 	// Fallback to a default key in test environment if none is configured
-	if (!key && process.env.NODE_ENV === 'test') {
+	if (!key && getRuntimeEnvironment().NODE_ENV === 'test') {
 		key = 'abcdefghijklmnopqrstuvwxyz123456';
 	}
 

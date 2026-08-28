@@ -1,6 +1,7 @@
 import { env } from '$env/dynamic/private';
 import { json, type RequestHandler } from '@sveltejs/kit';
 import { z } from 'zod';
+import { logWarn } from '$lib/server/logging';
 
 const speechRequestSchema = z.object({
 	text: z.string().trim().min(1).max(2_000),
@@ -59,10 +60,10 @@ export const POST: RequestHandler = async ({ request }) => {
 			}
 		});
 	} catch (error) {
-		console.warn(
-			'[LOCAL_TTS] Relay unavailable:',
-			error instanceof Error ? error.message : 'Unknown local relay error'
-		);
+		logWarn('speech.local_relay_unavailable', {
+			route: '/api/speech',
+			operation: 'relay'
+		});
 		const timedOut = error instanceof DOMException && error.name === 'AbortError';
 		return json(
 			{

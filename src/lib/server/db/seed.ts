@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import * as schema from './schema';
 import { eq } from 'drizzle-orm';
+import { safeErrorMessage } from '../security/redaction';
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
@@ -309,7 +310,7 @@ if (import.meta.url.endsWith(process.argv[1]) || process.argv[1].endsWith('seed.
 	seed()
 		.then(() => process.exit(0))
 		.catch((err) => {
-			console.error('Seeding failed:', err);
+			console.error(`Seeding failed: ${safeErrorMessage(err)}`);
 			process.exit(1);
 		});
 }

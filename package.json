@@ -18,7 +18,9 @@
 		"format": "prettier --write .",
 		"test:unit": "vitest",
 		"test:e2e": "playwright test",
+		"test:e2e:install": "playwright install --with-deps chromium",
 		"test:e2e:update": "playwright test --update-snapshots",
+		"start": "node server.mjs",
 		"test": "npm run test:unit -- --run",
 		"db:push": "drizzle-kit push",
 		"db:generate": "drizzle-kit generate",
@@ -27,6 +29,7 @@
 		"db:seed": "bun src/lib/server/db/seed.ts",
 		"db:reset": "bun src/lib/server/db/reset.ts",
 		"db:report": "bun src/lib/server/db/report.ts",
+		"db:backfill-embeddings": "bun src/lib/server/db/backfill-embeddings.ts",
 		"db:up": "docker container inspect moonday-postgres >/dev/null 2>&1 && docker start moonday-postgres || docker compose -f docker-compose.postgres.yml up -d",
 		"db:down": "docker container inspect moonday-postgres >/dev/null 2>&1 && docker stop moonday-postgres || docker compose -f docker-compose.postgres.yml down",
 		"search:up": "docker compose -f docker-compose.searxng.yml up -d",
@@ -39,7 +42,7 @@
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
 		"@playwright/test": "^1.61.1",
-		"@sveltejs/adapter-auto": "^7.0.1",
+		"@sveltejs/adapter-node": "^5.5.7",
 		"@sveltejs/kit": "^2.63.0",
 		"@sveltejs/vite-plugin-svelte": "^7.1.2",
 		"@tailwindcss/vite": "^4.3.0",
@@ -65,7 +68,7 @@
 	"dependencies": {
 		"@fontsource-variable/nunito-sans": "^5.3.0",
 		"@fontsource-variable/sora": "^5.3.0",
-		"@xenova/transformers": "^2.17.2",
+		"@huggingface/transformers": "4.2.0",
 		"lucide-svelte": "^1.0.1",
 		"marked": "^18.0.5",
 		"zod": "^4.4.3"

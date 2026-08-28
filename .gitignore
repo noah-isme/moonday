@@ -30,4 +30,12 @@ settings.yml
 /playwright-report
 /test-results
 
+# Local agent tooling, not part of the project source
+/.qwen/
+/.codex/
+/.agents/
+/.claude/
+/.codebuddy/
+/CODEBUDDY.md
+/graphify-out/
 

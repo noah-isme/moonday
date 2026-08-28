@@ -1,17 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { env } from '$env/dynamic/private';
+import { loadConfig } from '../../config';
 import { DEFAULT_KIWI_MODEL, KiwiProvider } from './kiwi';
 
 describe('KiwiProvider', () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
-		(env as unknown as Record<string, string | undefined>).KIWI_API_KEY = undefined;
-		(env as unknown as Record<string, string | undefined>).KIWI_BASE_URL = undefined;
-		(env as unknown as Record<string, string | undefined>).KIWI_MODEL = undefined;
 	});
 
 	it('uses the configured Kiwi endpoint and default Qwen model', async () => {
-		(env as unknown as Record<string, string | undefined>).KIWI_API_KEY = 'kiwi-test-key';
 		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
 			new Response(
 				JSON.stringify({
@@ -22,7 +18,9 @@ describe('KiwiProvider', () => {
 			)
 		);
 
-		const result = await new KiwiProvider().generateChat({
+		const result = await new KiwiProvider(
+			loadConfig({ KIWI_API_KEY: 'kiwi-test-key' })
+		).generateChat({
 			messages: [{ role: 'user', content: 'Hello' }],
 			stream: false
 		});
@@ -44,7 +42,6 @@ describe('KiwiProvider', () => {
 	});
 
 	it('serializes image and video inputs as OpenAI-compatible content blocks', async () => {
-		(env as unknown as Record<string, string | undefined>).KIWI_API_KEY = 'kiwi-test-key';
 		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
 			new Response(JSON.stringify({ choices: [{ message: { content: 'Media understood' } }] }), {
 				status: 200,
@@ -52,7 +49,7 @@ describe('KiwiProvider', () => {
 			})
 		);
 
-		await new KiwiProvider().generateChat({
+		await new KiwiProvider(loadConfig({ KIWI_API_KEY: 'kiwi-test-key' })).generateChat({
 			messages: [
 				{
 					role: 'user',

@@ -8,6 +8,8 @@
  */
 import './env-shim';
 
+import { redactSensitiveText, safeErrorMessage } from './errors';
+
 const { main } = await import('./main');
 const { runCleanups } = await import('./lifecycle');
 
@@ -19,9 +21,10 @@ try {
 	// for truly unexpected failures. No stack traces unless --debug is on.
 	const debug = process.argv.includes('--debug');
 	if (debug) {
-		console.error(error);
+		const stack = error instanceof Error ? error.stack : undefined;
+		console.error(redactSensitiveText(stack || safeErrorMessage(error)));
 	} else {
-		console.error(`Error: ${error instanceof Error ? error.message : 'Unexpected failure'}`);
+		console.error(`Error: ${safeErrorMessage(error)}`);
 	}
 }
 

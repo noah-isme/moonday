@@ -1,8 +1,16 @@
-import { env } from '$env/dynamic/private';
+import { getConfig, type MoondayConfig } from '../../config';
 import type { AIProvider, GenerateChatOptions, GenerateChatResult } from '../types';
+import {
+	createProviderConfigError,
+	createProviderError,
+	fetchProvider,
+	providerErrorFromResponse
+} from '../errors';
 
 export class DeepSeekProvider implements AIProvider {
 	name = 'deepseek' as const;
+
+	constructor(private readonly config: MoondayConfig = getConfig()) {}
 
 	generateChat(
 		options: GenerateChatOptions & { stream: true }
@@ -21,21 +29,23 @@ export class DeepSeekProvider implements AIProvider {
 	}
 
 	private async generateChatStandard(options: GenerateChatOptions): Promise<GenerateChatResult> {
-		const apiKey = env.DEEPSEEK_API_KEY || process.env.DEEPSEEK_API_KEY;
+		const providerConfig = this.config.ai.providers.deepseek;
+		const apiKey = providerConfig.apiKey;
 		if (!apiKey) {
-			throw new Error('DEEPSEEK_API_KEY is not set');
+			throw createProviderConfigError('deepseek', 'DEEPSEEK_API_KEY');
 		}
 
-		const baseUrl = env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
-		const model = options.model || env.DEFAULT_AI_MODEL || 'deepseek-chat';
+		const baseUrl = providerConfig.baseUrl;
+		const model = options.model || providerConfig.model;
 
 		const startTime = Date.now();
-		const response = await fetch(`${baseUrl}/chat/completions`, {
+		const response = await fetchProvider('deepseek', model, `${baseUrl}/chat/completions`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
 				Authorization: `Bearer ${apiKey}`
 			},
+			signal: options.signal,
 			body: JSON.stringify({
 				model,
 				messages: options.messages,
@@ -45,10 +55,7 @@ export class DeepSeekProvider implements AIProvider {
 		});
 
 		if (!response.ok) {
-			const errorText = await response.text();
-			throw new Error(
-				`DeepSeek API error: ${response.status} ${response.statusText} - ${errorText}`
-			);
+			throw await providerErrorFromResponse('deepseek', model, response);
 		}
 
 		const data = (await response.json()) as {
@@ -71,21 +78,23 @@ export class DeepSeekProvider implements AIProvider {
 	private async generateChatStream(
 		options: GenerateChatOptions
 	): Promise<AsyncGenerator<string, GenerateChatResult, unknown>> {
-		const apiKey = env.DEEPSEEK_API_KEY || process.env.DEEPSEEK_API_KEY;
+		const providerConfig = this.config.ai.providers.deepseek;
+		const apiKey = providerConfig.apiKey;
 		if (!apiKey) {
-			throw new Error('DEEPSEEK_API_KEY is not set');
+			throw createProviderConfigError('deepseek', 'DEEPSEEK_API_KEY');
 		}
 
-		const baseUrl = env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
-		const model = options.model || env.DEFAULT_AI_MODEL || 'deepseek-chat';
+		const baseUrl = providerConfig.baseUrl;
+		const model = options.model || providerConfig.model;
 
 		const startTime = Date.now();
-		const response = await fetch(`${baseUrl}/chat/completions`, {
+		const response = await fetchProvider('deepseek', model, `${baseUrl}/chat/completions`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
 				Authorization: `Bearer ${apiKey}`
 			},
+			signal: options.signal,
 			body: JSON.stringify({
 				model,
 				messages: options.messages,
@@ -99,15 +108,18 @@ export class DeepSeekProvider implements AIProvider {
 		});
 
 		if (!response.ok) {
-			const errorText = await response.text();
-			throw new Error(
-				`DeepSeek API error: ${response.status} ${response.statusText} - ${errorText}`
-			);
+			throw await providerErrorFromResponse('deepseek', model, response);
 		}
 
 		const reader = response.body?.getReader();
 		if (!reader) {
-			throw new Error('Response body is not readable');
+			throw createProviderError({
+				provider: 'deepseek',
+				model,
+				status: 503,
+				category: 'provider_unavailable',
+				message: 'DeepSeek returned a response without a readable stream.'
+			});
 		}
 
 		async function* makeGenerator() {
@@ -172,6 +184,11 @@ export class DeepSeekProvider implements AIProvider {
 					}
 				}
 			} finally {
+				try {
+					await reader!.cancel();
+				} catch {
+					// The provider may already have closed the stream.
+				}
 				reader!.releaseLock();
 			}
 

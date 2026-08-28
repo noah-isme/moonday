@@ -1,4 +1,7 @@
 export * from './types';
+export * from './errors';
+export * from './health';
+export * from './lexical';
 export * from './router';
 export * from './providers/claude';
 export * from './providers/deepseek';

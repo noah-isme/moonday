@@ -3,9 +3,12 @@ import { desc, eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { messages } from '$lib/server/db/schema';
 import { aiRouter } from '$lib/server/ai/router';
+import { getConfig } from '$lib/server/config';
 import type { AIProviderName } from '$lib/server/ai/types';
-import { PROVIDER_NAMES } from './args';
-import { CliError } from './errors';
+import type { ExecutionContext } from '$lib/server/capabilities';
+import { formatConfiguredChatDefault, inspectConfiguredChatDefaults, PROVIDER_NAMES } from './args';
+import { CliError, redactSensitiveText, toCliError } from './errors';
+import { parseDoctorCommandArgs, renderDoctorReport, runDoctor } from './doctor';
 import {
 	formatConversationHistory,
 	formatRelativeTime,
@@ -28,6 +31,7 @@ export type ReplSession = {
 	debug: boolean;
 	/** Transient context (e.g. --file) applied to the first user turn only. */
 	initialContext?: { text: string; label: string };
+	initialExecutionContext?: ExecutionContext;
 };
 
 const INTERACTIVE_HELP = `Commands:
@@ -37,6 +41,7 @@ const INTERACTIVE_HELP = `Commands:
   /continue [id]        Continue a conversation (latest if omitted)
   /model [name]         Show or override the model for this session
   /provider [name]      Show or override the provider for this session
+  /doctor [options]     Verify provider/model health without generating
   /memory [on|off]      Show or toggle memory recall for this session
   /clear                Clear the screen
   /exit                 Leave Moonday (Ctrl+D also works)
@@ -53,6 +58,7 @@ function currentModelLabel(session: ReplSession): string {
 function printHeader(session: ReplSession) {
 	console.log('MOONDAY');
 	console.log('');
+	console.log(`provider ${session.provider ?? 'auto'}`);
 	console.log(`model   ${currentModelLabel(session)}`);
 	console.log('mode    chat');
 	console.log(`memory  ${session.memory ? 'on' : 'off'}`);
@@ -86,30 +92,55 @@ async function ask(rl: readline.Interface): Promise<string | null> {
 }
 
 async function showProviders(session: ReplSession) {
-	const defaultRoute = aiRouter.route('daily_chat');
+	const route = aiRouter.route('daily_chat');
+	const defaults = inspectConfiguredChatDefaults(route);
 	console.log('');
+	console.log(`  configured default  ${formatConfiguredChatDefault(defaults)}`);
+	for (const warning of getConfig().warnings) console.log(`  configuration warning  ${warning}`);
 	for (const name of PROVIDER_NAMES) {
-		const available = aiRouter.isProviderAvailable(name);
+		const configured = aiRouter.isProviderAvailable(name);
 		const notes: string[] = [];
-		if (name === defaultRoute.provider) notes.push('default route');
+		if (name === route.provider) notes.push('router route');
+		if (name === defaults.configuredProvider) notes.push('configured default');
 		if (name === session.provider) notes.push('current');
 		console.log(
-			`  ${name.padEnd(10)} ${(available ? 'available' : 'unavailable').padEnd(12)}${notes.join(', ')}`
+			`  ${name.padEnd(10)} ${(configured ? 'key configured' : 'not configured').padEnd(17)}${notes.length ? ` ${notes.join(', ')}` : ''}`
 		);
 	}
 	if (!session.provider) console.log('  current    auto (router decides)');
+	console.log('  note       Use /doctor to run a non-generation health check.');
 	console.log('');
 }
 
 async function showModel(session: ReplSession) {
 	const route = aiRouter.route('daily_chat');
+	const defaults = inspectConfiguredChatDefaults(route);
 	console.log('');
-	console.log(`  current  ${currentModelLabel(session)}`);
-	console.log(`  route    daily_chat → ${route.provider}/${route.model}`);
+	console.log(`  current provider   ${session.provider ?? 'auto'}`);
+	console.log(`  current model      ${currentModelLabel(session)}`);
+	console.log(`  configured default ${formatConfiguredChatDefault(defaults)}`);
+	console.log(`  router route       daily_chat → ${route.provider}/${route.model}`);
+	for (const warning of getConfig().warnings) console.log(`  configuration warning ${warning}`);
+	console.log('  note               Use /doctor to run a non-generation health check.');
 	console.log('');
 }
 
-async function continueConversation(session: ReplSession, ref?: string) {
+async function showDoctor(session: ReplSession, argv: string[]) {
+	const parsed = parseDoctorCommandArgs(argv);
+	const config = getConfig();
+	const options = {
+		...parsed,
+		provider: parsed.all ? undefined : (parsed.provider ?? session.provider),
+		model: parsed.all ? undefined : (parsed.model ?? session.model),
+		debug: session.debug
+	};
+	const report = await runDoctor(config, options);
+	const output = renderDoctorReport(report, session.debug);
+	console.log(`\n${output.stdout}\n`);
+	if (output.stderr) console.error(output.stderr);
+}
+
+export async function continueConversation(session: ReplSession, ref?: string) {
 	const conversation = await resolveConversation(ref);
 	session.conversationId = conversation.id;
 	console.log(
@@ -142,6 +173,7 @@ async function handleCommand(input: string, session: ReplSession): Promise<boole
 		case 'new':
 			session.conversationId = undefined;
 			session.initialContext = undefined;
+			session.initialExecutionContext = undefined;
 			console.log('\nStarted a new conversation.\n');
 			return true;
 		case 'history':
@@ -161,7 +193,9 @@ async function handleCommand(input: string, session: ReplSession): Promise<boole
 		case 'provider':
 			if (arg) {
 				if (!PROVIDER_NAMES.includes(arg as AIProviderName)) {
-					console.error(`Unknown provider "${arg}". Available: ${PROVIDER_NAMES.join(', ')}.`);
+					console.error(
+						`Unknown provider "${redactSensitiveText(arg)}". Available: ${PROVIDER_NAMES.join(', ')}.`
+					);
 				} else if (!aiRouter.isProviderAvailable(arg as AIProviderName)) {
 					console.error(`Provider "${arg}" has no API key configured.`);
 				} else {
@@ -171,6 +205,9 @@ async function handleCommand(input: string, session: ReplSession): Promise<boole
 			} else {
 				await showProviders(session);
 			}
+			return true;
+		case 'doctor':
+			await showDoctor(session, rest);
 			return true;
 		case 'memory':
 			if (arg === 'on' || arg === 'off') {
@@ -189,7 +226,7 @@ async function handleCommand(input: string, session: ReplSession): Promise<boole
 		case 'quit':
 			return false;
 		default:
-			console.error(`Unknown command: /${command}. Type /help for commands.`);
+			console.error(`Unknown command: /${redactSensitiveText(command)}. Type /help for commands.`);
 			return true;
 	}
 }
@@ -234,7 +271,14 @@ export async function startRepl(session: ReplSession): Promise<number> {
 			if (!trimmed) continue;
 
 			if (trimmed.startsWith('/')) {
-				const keepGoing = await handleCommand(trimmed, session);
+				let keepGoing: boolean;
+				try {
+					keepGoing = await handleCommand(trimmed, session);
+				} catch (error) {
+					if (!(error instanceof CliError)) throw error;
+					console.error(`Error: ${error.message}`);
+					continue;
+				}
 				if (!keepGoing) break;
 				continue;
 			}
@@ -259,7 +303,8 @@ export async function startRepl(session: ReplSession): Promise<number> {
 						enableMemoryRetrieval: session.memory,
 						enableMemoryExtraction: session.memory,
 						transientContext: transient?.text,
-						transientContextLabel: transient?.label
+						transientContextLabel: transient?.label,
+						executionContext: session.initialExecutionContext
 					},
 					{ debug: session.debug, signal: abort.signal }
 				);
@@ -267,6 +312,7 @@ export async function startRepl(session: ReplSession): Promise<number> {
 				process.removeListener('SIGINT', onSigint);
 				activeAbort = null;
 				session.initialContext = undefined;
+				session.initialExecutionContext = undefined;
 				generating = false;
 				rl.resume();
 			}
@@ -280,11 +326,9 @@ export async function startRepl(session: ReplSession): Promise<number> {
 			console.log('');
 		}
 	} catch (error) {
-		if (error instanceof CliError) {
-			console.error(`Error: ${error.message}`);
-			return error.exitCode;
-		}
-		throw error;
+		const cliError = toCliError(error);
+		console.error(`Error: ${cliError.message}`);
+		return cliError.exitCode;
 	} finally {
 		rl.close();
 	}

@@ -1,4 +1,12 @@
-import { env } from '$env/dynamic/private';
+import {
+	DEFAULT_CHAT_EXECUTION_CONTEXT,
+	assertToolRequestAllowed,
+	assertCapabilitiesAllowed,
+	CapabilityRequestError,
+	type ExecutionContext
+} from '../capabilities';
+import { getRuntimeEnvironment } from '../config/runtime';
+import { logError, logWarn } from '../logging';
 
 export interface SearchResult {
 	title: string;
@@ -17,7 +25,7 @@ export interface SearXNGResult {
  * Fetch search results from local self-hosted SearXNG with a strict 6-second timeout.
  */
 export async function fetchFromSearXNG(query: string): Promise<SearchResult[]> {
-	const baseUrl = process.env.SEARXNG_BASE_URL || env.SEARXNG_BASE_URL || 'http://localhost:8080';
+	const baseUrl = getRuntimeEnvironment().SEARXNG_BASE_URL || 'http://localhost:8080';
 	const url = `${baseUrl}/search?q=${encodeURIComponent(query)}&format=json&categories=general&language=id-ID`;
 
 	const controller = new AbortController();
@@ -55,7 +63,7 @@ export async function fetchFromSearXNG(query: string): Promise<SearchResult[]> {
  * Fetch search results from Tavily Search API.
  */
 export async function fetchFromTavily(query: string): Promise<SearchResult[]> {
-	const tavilyKey = process.env.TAVILY_API_KEY || env.TAVILY_API_KEY;
+	const tavilyKey = getRuntimeEnvironment().TAVILY_API_KEY;
 	if (!tavilyKey) {
 		throw new Error('TAVILY_API_KEY is not configured');
 	}
@@ -99,7 +107,7 @@ export async function fetchFromTavily(query: string): Promise<SearchResult[]> {
  * Fetch search results from Brave Search API.
  */
 export async function fetchFromBrave(query: string): Promise<SearchResult[]> {
-	const braveKey = process.env.BRAVE_SEARCH_API_KEY || env.BRAVE_SEARCH_API_KEY;
+	const braveKey = getRuntimeEnvironment().BRAVE_SEARCH_API_KEY;
 	if (!braveKey) {
 		throw new Error('BRAVE_SEARCH_API_KEY is not configured');
 	}
@@ -144,48 +152,45 @@ export async function fetchFromBrave(query: string): Promise<SearchResult[]> {
 /**
  * Main webSearch dispatcher with fallback chain.
  */
-export async function webSearch(query: string): Promise<SearchResult[]> {
+export async function webSearch(
+	query: string,
+	executionContext: ExecutionContext = DEFAULT_CHAT_EXECUTION_CONTEXT
+): Promise<SearchResult[]> {
+	assertToolRequestAllowed(executionContext, { requiredCapabilities: ['browser'] });
 	// Priority 1: SearXNG
 	try {
-		console.log(`[WebSearch] Querying SearXNG for: "${query}"`);
 		const results = await fetchFromSearXNG(query);
 		if (results.length >= 1) {
-			console.log(`[WebSearch] SearXNG returned ${results.length} results.`);
 			return results;
 		}
-		console.warn('[WebSearch] SearXNG returned empty results, trying fallback.');
-	} catch (error) {
-		console.error('[WebSearch] SearXNG query failed:', error);
+	} catch {
+		logWarn('web_search.provider_failed', { operation: 'searxng' });
 	}
 
 	// Priority 2: Tavily API
-	const tavilyKey = process.env.TAVILY_API_KEY || env.TAVILY_API_KEY;
+	const tavilyKey = getRuntimeEnvironment().TAVILY_API_KEY;
 	if (tavilyKey) {
 		try {
-			console.log(`[WebSearch] Querying Tavily for: "${query}"`);
 			const results = await fetchFromTavily(query);
-			console.log(`[WebSearch] Tavily returned ${results.length} results.`);
 			return results;
-		} catch (error) {
-			console.error('[WebSearch] Tavily query failed:', error);
+		} catch {
+			logWarn('web_search.provider_failed', { operation: 'tavily' });
 		}
 	}
 
 	// Priority 3: Brave API
-	const braveKey = process.env.BRAVE_SEARCH_API_KEY || env.BRAVE_SEARCH_API_KEY;
+	const braveKey = getRuntimeEnvironment().BRAVE_SEARCH_API_KEY;
 	if (braveKey) {
 		try {
-			console.log(`[WebSearch] Querying Brave for: "${query}"`);
 			const results = await fetchFromBrave(query);
-			console.log(`[WebSearch] Brave returned ${results.length} results.`);
 			return results;
-		} catch (error) {
-			console.error('[WebSearch] Brave query failed:', error);
+		} catch {
+			logWarn('web_search.provider_failed', { operation: 'brave' });
 		}
 	}
 
 	// Fail-Safe
-	console.error('🚨 [RED FLAG] [WebSearch] All search engines failed or are unconfigured!');
+	logWarn('web_search.unavailable', { operation: 'provider_chain' });
 	return [];
 }
 
@@ -193,7 +198,11 @@ export async function webSearch(query: string): Promise<SearchResult[]> {
  * Reads a web URL and returns its markdown contents via Jina Reader.
  * Truncates output to 6,000 characters.
  */
-export async function deepRead(url: string): Promise<string> {
+export async function deepRead(
+	url: string,
+	executionContext: ExecutionContext = DEFAULT_CHAT_EXECUTION_CONTEXT
+): Promise<string> {
+	assertToolRequestAllowed(executionContext, { requiredCapabilities: ['browser'] });
 	try {
 		// Zero-RAM Leak Law: Pure fetch to Jina AI Reader
 		const jinaUrl = 'https://r.jina.ai/' + url;
@@ -215,7 +224,7 @@ export async function deepRead(url: string): Promise<string> {
 		}
 		return text;
 	} catch (error) {
-		console.error(`deepRead failed for URL ${url}:`, error);
+		logError('web_search.deep_read_failed', undefined, { operation: 'deep_read' });
 		throw error;
 	}
 }
@@ -262,10 +271,27 @@ export const searchToolsSpecification = [
 	}
 ];
 
+const TOOL_CAPABILITY_REQUIREMENTS = {
+	web_search: ['browser'],
+	deep_read: ['browser']
+} as const;
+
 /**
  * Executes the requested tool and handles fallbacks gracefully.
  */
-export async function executeTool(name: string, args: unknown): Promise<string> {
+export async function executeTool(
+	name: string,
+	args: unknown,
+	executionContext: ExecutionContext = DEFAULT_CHAT_EXECUTION_CONTEXT
+): Promise<string> {
+	// The general tool capability is checked before resolving the tool name so a
+	// normal chat request gets the same deny-by-default result for every future
+	// tool. Authorized callers still cannot invoke an unregistered tool by name.
+	assertToolRequestAllowed(executionContext);
+	const requiredCapabilities =
+		TOOL_CAPABILITY_REQUIREMENTS[name as keyof typeof TOOL_CAPABILITY_REQUIREMENTS];
+	if (!requiredCapabilities) throw new CapabilityRequestError();
+	assertCapabilitiesAllowed(executionContext, requiredCapabilities);
 	try {
 		if (name === 'web_search') {
 			if (args && typeof args === 'object' && 'query' in args && typeof args.query === 'string') {
@@ -273,7 +299,7 @@ export async function executeTool(name: string, args: unknown): Promise<string> 
 				if (!query) {
 					throw new Error('Missing "query" parameter for web_search');
 				}
-				const results = await webSearch(query);
+				const results = await webSearch(query, executionContext);
 				return JSON.stringify(results, null, 2);
 			}
 			throw new Error('Missing "query" parameter for web_search');
@@ -283,15 +309,15 @@ export async function executeTool(name: string, args: unknown): Promise<string> 
 				if (!url) {
 					throw new Error('Missing "url" parameter for deep_read');
 				}
-				const markdown = await deepRead(url);
+				const markdown = await deepRead(url, executionContext);
 				return markdown;
 			}
 			throw new Error('Missing "url" parameter for deep_read');
 		} else {
 			throw new Error(`Unsupported tool: ${name}`);
 		}
-	} catch (error) {
-		console.error(`executeTool "${name}" failed. Applying fallback:`, error);
+	} catch {
+		logError('web_search.tool_failed', undefined, { operation: name });
 		// Rule 2: Zero-leak fallback message back to LLM
 		return '[System: Failed to access deep web content. Using general knowledge.]';
 	}

@@ -4,7 +4,7 @@ import { conversations } from '$lib/server/db/schema';
 import { desc, eq } from 'drizzle-orm';
 import { runChatTurn, type ChatTurnEvent, type ChatTurnOptions } from '$lib/server/chat/turn';
 import { getOrCreateDefaultUser } from '$lib/server/chat/profiles';
-import { CliError } from './errors';
+import { CliError, redactSensitiveText, safeErrorMessage, toCliError } from './errors';
 import { registerCleanup } from './lifecycle';
 
 // Closing the postgres client lets the process exit after the command finishes.
@@ -27,16 +27,43 @@ function abortError(): Error {
 }
 
 function isAbort(error: unknown): boolean {
-	return error instanceof DOMException && error.name === 'AbortError';
+	return (
+		(error instanceof DOMException && error.name === 'AbortError') ||
+		(error instanceof Error && error.name === 'AbortError')
+	);
 }
 
-function waitForAbort(signal: AbortSignal): Promise<never> {
-	return new Promise((_, reject) => {
-		if (signal.aborted) {
+function nextWithAbort(
+	turn: AsyncGenerator<ChatTurnEvent>,
+	signal: AbortSignal
+): Promise<IteratorResult<ChatTurnEvent>> {
+	if (signal.aborted) return Promise.reject(abortError());
+
+	return new Promise((resolve, reject) => {
+		let settled = false;
+		const cleanup = () => signal.removeEventListener('abort', onAbort);
+		const onAbort = () => {
+			if (settled) return;
+			settled = true;
+			cleanup();
 			reject(abortError());
-			return;
-		}
-		signal.addEventListener('abort', () => reject(abortError()), { once: true });
+		};
+
+		signal.addEventListener('abort', onAbort, { once: true });
+		turn.next().then(
+			(result) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				resolve(result);
+			},
+			(error) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				reject(error);
+			}
+		);
 	});
 }
 
@@ -52,27 +79,42 @@ export async function runTurnToStdout(
 	options: ChatTurnOptions,
 	io: { debug?: boolean; signal?: AbortSignal } = {}
 ): Promise<TurnOutcome> {
-	const turn = runChatTurn(options);
+	const signal = io.signal || options.signal;
+	const turn = runChatTurn({
+		...options,
+		signal
+	});
 	let conversationId: string | undefined;
 	let wroteTokens = false;
 	let failed = false;
+	let terminal: 'done' | 'error' | undefined;
 
-	const next = () =>
-		io.signal ? Promise.race([turn.next(), waitForAbort(io.signal)]) : turn.next();
+	const next = () => (signal ? nextWithAbort(turn, signal) : turn.next());
 
 	try {
 		while (true) {
 			const { done, value: event } = (await next()) as IteratorResult<ChatTurnEvent>;
-			if (done) break;
+			if (done) {
+				// The generator can finish quietly when the signal wins a race with
+				// post-stream bookkeeping. Preserve Ctrl+C's cancellation result even
+				// when no pending next() call observes the abort directly.
+				if (signal?.aborted) {
+					if (wroteTokens) process.stdout.write('\n');
+					return { ok: false, cancelled: true, conversationId };
+				}
+				break;
+			}
 
 			switch (event.type) {
 				case 'start':
 					conversationId = event.conversationId;
 					if (io.debug) {
-						console.error(`[debug] conversation ${event.conversationId}`);
+						console.error(`[debug] conversation ${redactSensitiveText(event.conversationId)}`);
 						if (event.usedMemories.length) {
 							console.error(
-								`[debug] recalled memories: ${event.usedMemories.map((m) => m.title).join(', ')}`
+								`[debug] recalled memories: ${event.usedMemories
+									.map((m) => redactSensitiveText(m.title))
+									.join(', ')}`
 							);
 						}
 					}
@@ -82,28 +124,34 @@ export async function runTurnToStdout(
 					wroteTokens = true;
 					break;
 				case 'status':
-					if (io.debug) console.error(`[status] ${event.message}`);
+					if (io.debug) console.error(`[status] ${redactSensitiveText(event.message)}`);
 					break;
 				case 'done':
+					terminal = 'done';
 					conversationId = event.conversationId;
 					if (wroteTokens) process.stdout.write('\n');
 					if (io.debug) {
-						console.error(`[debug] provider=${event.provider} model=${event.model}`);
+						console.error(
+							`[debug] provider=${redactSensitiveText(event.provider)} model=${redactSensitiveText(event.model)}`
+						);
 					}
 					for (const memory of event.pendingMemories) {
 						console.error(
-							`moonday memory suggestion: "${memory.title}" [${memory.type}] — review in the web app to save.`
+							`moonday memory suggestion: "${redactSensitiveText(memory.title)}" [${redactSensitiveText(memory.type)}] — review in the web app to save.`
 						);
 					}
 					break;
 				case 'error':
+					terminal = 'error';
 					failed = true;
 					if (wroteTokens) process.stdout.write('\n');
-					console.error(`Error: ${event.error.message}`);
-					if (io.debug && event.error.detail) console.error(`[debug] ${event.error.detail}`);
+					console.error(`Error: ${safeErrorMessage(event.error.message, 'The chat turn failed.')}`);
+					if (io.debug && event.error.detail) {
+						console.error(`[debug] ${redactSensitiveText(event.error.detail)}`);
+					}
 					break;
 			}
-			if (failed) break;
+			if (terminal) break;
 		}
 	} catch (error) {
 		if (isAbort(error)) {
@@ -114,7 +162,12 @@ export async function runTurnToStdout(
 			if (wroteTokens) process.stdout.write('\n');
 			return { ok: false, cancelled: true, conversationId };
 		}
-		throw error;
+		throw toCliError(error);
+	}
+
+	if (!terminal) {
+		console.error('Error: Chat turn ended before completion. Please try again.');
+		return { ok: false, cancelled: false, conversationId };
 	}
 
 	return { ok: !failed, cancelled: false, conversationId };
@@ -122,26 +175,38 @@ export async function runTurnToStdout(
 
 export type ConversationSummary = typeof conversations.$inferSelect;
 
-export async function listRecentConversations(limit = 20): Promise<ConversationSummary[]> {
+async function listConversations(limit?: number): Promise<ConversationSummary[]> {
 	const user = await getOrCreateDefaultUser();
-	return db
+	const query = db
 		.select()
 		.from(conversations)
 		.where(eq(conversations.userId, user.id))
-		.orderBy(desc(conversations.updatedAt))
-		.limit(limit);
+		.orderBy(desc(conversations.updatedAt), desc(conversations.createdAt), desc(conversations.id));
+	return limit === undefined ? query : query.limit(limit);
+}
+
+export async function listRecentConversations(limit = 20): Promise<ConversationSummary[]> {
+	return listConversations(limit);
+}
+
+async function listAllConversations(): Promise<ConversationSummary[]> {
+	return listConversations();
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Resolves a conversation by full id or unique id prefix. With no ref, returns
- * the most recently updated conversation — `moonday continue` with no argument.
+ * Resolves a conversation from a user-scoped set of rows. Prefix matching is
+ * deliberately done against every conversation, not only the history display
+ * window, so an older colliding id can never be guessed.
  */
-export async function resolveConversation(ref?: string): Promise<ConversationSummary> {
-	const rows = await listRecentConversations(50);
+export function resolveConversationFromRows(
+	rows: ConversationSummary[],
+	ref?: string
+): ConversationSummary {
+	const normalizedRef = ref?.trim().toLowerCase() || undefined;
 
-	if (!ref) {
+	if (!normalizedRef) {
 		const latest = rows[0];
 		if (!latest) {
 			throw new CliError('No conversations yet. Start one with: moonday');
@@ -150,24 +215,31 @@ export async function resolveConversation(ref?: string): Promise<ConversationSum
 	}
 
 	let matches: ConversationSummary[];
-	if (UUID_PATTERN.test(ref)) {
-		matches = rows.filter((row) => row.id === ref);
+	if (UUID_PATTERN.test(normalizedRef)) {
+		matches = rows.filter((row) => row.id.toLowerCase() === normalizedRef);
 	} else {
-		if (ref.length < 4) {
+		if (normalizedRef.length < 4) {
 			throw new CliError('Conversation id prefixes need at least 4 characters.');
 		}
-		matches = rows.filter((row) => row.id.startsWith(ref.toLowerCase()));
+		matches = rows.filter((row) => row.id.toLowerCase().startsWith(normalizedRef));
 	}
 
 	if (matches.length === 0) {
 		throw new CliError(
-			`Conversation not found: ${ref}\nRun 'moonday history' to list conversations.`
+			`Conversation not found: ${redactSensitiveText(ref?.trim() || normalizedRef)}\nRun 'moonday history' to list conversations.`
 		);
 	}
 	if (matches.length > 1) {
-		throw new CliError(`Conversation id "${ref}" is ambiguous (${matches.length} matches).`);
+		throw new CliError(
+			`Conversation id "${redactSensitiveText(ref?.trim() || normalizedRef)}" is ambiguous (${matches.length} matches). Use more characters or the full id.`
+		);
 	}
 	return matches[0];
+}
+
+export async function resolveConversation(ref?: string): Promise<ConversationSummary> {
+	const rows = ref?.trim() ? await listAllConversations() : await listRecentConversations();
+	return resolveConversationFromRows(rows, ref);
 }
 
 export function formatRelativeTime(date: Date, now = new Date()): string {
@@ -192,11 +264,28 @@ export function formatConversationHistory(rows: ConversationSummary[]): string {
 	if (rows.length === 0) {
 		return 'No conversations yet.';
 	}
-	const idWidth = 8;
-	const lines = rows.map((row) => {
-		const id = row.id.slice(0, idWidth);
+	const ids = rows.map((row, index) => {
+		const normalized = row.id.toLowerCase();
+		let length = Math.min(8, normalized.length);
+		while (
+			length < normalized.length &&
+			rows.some(
+				(other, otherIndex) =>
+					otherIndex !== index && other.id.toLowerCase().startsWith(normalized.slice(0, length))
+			)
+		) {
+			length += 1;
+		}
+		return row.id.slice(0, length);
+	});
+	const idWidth = Math.max(8, ...ids.map((id) => id.length));
+	const lines = rows.map((row, index) => {
+		const id = ids[index];
 		const updated = formatRelativeTime(row.updatedAt).padEnd(14);
-		const title = (row.title || '(untitled)').slice(0, 60);
+		const title = redactSensitiveText((row.title || '(untitled)').replace(/\s+/g, ' ')).slice(
+			0,
+			60
+		);
 		return `${id}  ${updated}  ${title}`;
 	});
 	return [`${'ID'.padEnd(idWidth)}  ${'Updated'.padEnd(14)}  Title`, ...lines].join('\n');

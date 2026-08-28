@@ -1,5 +1,6 @@
 import { aiRouter } from '../ai/router';
 import type { ChatMessage } from '../ai/types';
+import { logError, logInfo } from '../logging';
 import type { ExtractedMemory } from './types';
 
 export function isSensitiveContent(text: string): boolean {
@@ -243,22 +244,23 @@ ${userMessage}`;
 
 			// Enforce confidence score threshold >= 0.7 for saving memories
 			if (item.confidence < 0.7) {
-				console.log(
-					`Filtering memory "${item.title}" due to confidence threshold: ${item.confidence}`
-				);
+				logInfo('memory.candidate_rejected', {
+					operation: 'extract',
+					code: 'confidence_threshold'
+				});
 				return false;
 			}
 
 			// Filter out sensitive data
 			if (isSensitiveContent(item.content) || isSensitiveContent(item.title)) {
-				console.log(`Filtering memory "${item.title}" due to sensitive content.`);
+				logInfo('memory.candidate_rejected', { operation: 'extract', code: 'sensitive_content' });
 				return false;
 			}
 
 			return true;
 		});
 	} catch (error) {
-		console.error('Failed to extract memories:', error);
+		logError('memory.extraction_failed', error, { operation: 'extract' });
 		return [];
 	}
 }

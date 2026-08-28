@@ -1,11 +1,12 @@
 <script lang="ts">
+	import type { ProviderName } from '$lib/config/provider-defaults';
 	import { settingsStore } from '$lib/stores/settings.svelte';
 	import { uiStore } from '$lib/stores/ui.svelte';
 
 	let activeProvider = $derived(settingsStore.provider);
 	let activeModel = $derived(settingsStore.model);
 
-	function select(provider: 'deepseek' | 'claude' | 'groq' | 'kiwi') {
+	function select(provider: ProviderName) {
 		const changed = settingsStore.provider !== provider;
 		settingsStore.setProvider(provider);
 		if (changed) {

@@ -11,6 +11,9 @@ import type { ExtractedMemory } from './types';
 import { isSensitiveContent } from './extract';
 import { eq } from 'drizzle-orm';
 import { searchMemories, getMemoriesByUserId } from '../db/queries/memories';
+import { logError, logInfo, logWarn } from '../logging';
+import { promiseWithTimeout } from '../ai/timeout';
+import { DEFAULT_SEMANTIC_RETRIEVAL_TIMEOUT_MS } from './retrieve';
 
 export async function saveMemory(
 	userId: string,
@@ -20,15 +23,13 @@ export async function saveMemory(
 ): Promise<string | null> {
 	// 1. Enforce confidence score threshold >= 0.7 for saving memories
 	if (extracted.confidence < 0.7) {
-		console.log(
-			`Blocked memory saving: confidence score (${extracted.confidence}) is below 0.7 threshold.`
-		);
+		logInfo('memory.rejected', { operation: 'save', code: 'confidence_threshold' });
 		return null;
 	}
 
 	// 2. Filter out sensitive data (passwords, credentials, API tokens, medical information, private keys)
 	if (isSensitiveContent(extracted.content) || isSensitiveContent(extracted.title)) {
-		console.log(`Blocked memory saving: content or title contains sensitive data.`);
+		logInfo('memory.rejected', { operation: 'save', code: 'sensitive_content' });
 		return null;
 	}
 
@@ -41,34 +42,39 @@ export async function saveMemory(
 		);
 
 		if (isExactDuplicate) {
-			console.log(`Blocked duplicate memory (exact text match): "${extracted.content}"`);
+			logInfo('memory.rejected', { operation: 'save', code: 'exact_duplicate' });
 			return null;
 		}
-	} catch (err) {
-		console.error('Error checking exact duplicate memories:', err);
+	} catch (error) {
+		logError('memory.duplicate_check_failed', error, { operation: 'exact' });
 	}
 
-	// 4. Generate embedding first (needed for similarity check and storing)
-	let embedding: number[];
+	// 4. Generate an embedding when the local inference service is available.
+	// Metadata persistence remains useful without vector search; retrieval has a
+	// deterministic lexical fallback for this degraded mode.
+	let embedding: number[] | undefined;
 	try {
 		const embeddingText = `${extracted.title}: ${extracted.content}`;
-		embedding = await embeddingService.getEmbedding(embeddingText);
-	} catch (error) {
-		console.error(`Failed to generate embedding for similarity check:`, error);
-		return null;
+		embedding = await promiseWithTimeout(
+			embeddingService.getEmbedding(embeddingText),
+			DEFAULT_SEMANTIC_RETRIEVAL_TIMEOUT_MS,
+			'Memory embedding generation timed out.'
+		);
+	} catch {
+		logWarn('memory.embedding_unavailable', { operation: 'save' });
 	}
 
 	// 5. Prevent Duplicate Memories: Implement checks using cosine similarity (via pgvector semantic search)
-	try {
-		const similar = await searchMemories(userId, embedding, 1);
-		if (similar.length > 0 && similar[0].similarity >= 0.9) {
-			console.log(
-				`Blocked duplicate memory (cosine similarity: ${similar[0].similarity.toFixed(4)}): "${extracted.content}"`
-			);
-			return null;
+	if (embedding) {
+		try {
+			const similar = await searchMemories(userId, embedding, 1);
+			if (similar.length > 0 && similar[0].similarity >= 0.9) {
+				logInfo('memory.rejected', { operation: 'save', code: 'semantic_duplicate' });
+				return null;
+			}
+		} catch {
+			logWarn('memory.semantic_duplicate_check_unavailable', { operation: 'save' });
 		}
-	} catch (err) {
-		console.error('Error checking similarity duplicate memories:', err);
 	}
 
 	// 6. Insert memory metadata
@@ -92,13 +98,15 @@ export async function saveMemory(
 	}
 
 	// 7. Store embedding
-	try {
-		await db.insert(memoryEmbeddings).values({
-			memoryId: insertedMemory.id,
-			embedding
-		});
-	} catch (error) {
-		console.error(`Failed to store embedding for memory ID ${insertedMemory.id}:`, error);
+	if (embedding) {
+		try {
+			await db.insert(memoryEmbeddings).values({
+				memoryId: insertedMemory.id,
+				embedding
+			});
+		} catch {
+			logWarn('memory.embedding_persist_failed', { operation: 'save' });
+		}
 	}
 
 	return insertedMemory.id;

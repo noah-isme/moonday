@@ -1,8 +1,15 @@
 import { browser } from '$app/environment';
+import {
+	DEFAULT_AI_MODEL,
+	DEFAULT_AI_PROVIDER,
+	DEFAULT_PROVIDER_MODELS,
+	PROVIDER_NAMES,
+	type ProviderName
+} from '$lib/config/provider-defaults';
 
 export class SettingsStore {
-	provider = $state<'deepseek' | 'claude' | 'groq' | 'kiwi'>('deepseek');
-	model = $state<string>('deepseek-chat');
+	provider = $state<ProviderName>(DEFAULT_AI_PROVIDER);
+	model = $state<string>(DEFAULT_AI_MODEL);
 	responseLanguage = $state<'auto' | 'en' | 'id'>('auto');
 	voiceInputEnabled = $state<boolean>(true);
 	voiceOutputEnabled = $state<boolean>(true);
@@ -19,8 +26,7 @@ export class SettingsStore {
 			if (saved) {
 				try {
 					const parsed = JSON.parse(saved);
-					if (['deepseek', 'claude', 'groq', 'kiwi'].includes(parsed.provider))
-						this.provider = parsed.provider;
+					if (PROVIDER_NAMES.includes(parsed.provider)) this.provider = parsed.provider;
 					if (parsed.model) this.model = parsed.model;
 					if (parsed.responseLanguage) this.responseLanguage = parsed.responseLanguage;
 					if (parsed.voiceInputEnabled !== undefined)
@@ -74,17 +80,9 @@ export class SettingsStore {
 		}
 	}
 
-	setProvider(provider: 'deepseek' | 'claude' | 'groq' | 'kiwi') {
+	setProvider(provider: ProviderName) {
 		this.provider = provider;
-		if (provider === 'deepseek') {
-			this.model = 'deepseek-chat';
-		} else if (provider === 'claude') {
-			this.model = 'claude-3-5-sonnet-latest';
-		} else if (provider === 'groq') {
-			this.model = 'llama-3.3-70b-versatile';
-		} else {
-			this.model = 'Qwen3.6-35B-A3B';
-		}
+		this.model = DEFAULT_PROVIDER_MODELS[provider];
 	}
 
 	setModel(model: string) {

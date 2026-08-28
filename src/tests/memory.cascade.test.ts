@@ -3,7 +3,6 @@ import { databaseAvailable } from './helpers/database';
 import type { RequestEvent } from '@sveltejs/kit';
 import { db, client } from '../lib/server/db/client';
 import {
-	users,
 	conversations,
 	messages,
 	memories,
@@ -15,6 +14,7 @@ import { createMemoryWithEmbedding } from '../lib/server/db/queries/memories';
 import { POST as chatPOST } from '../routes/api/chat/+server';
 import { aiRouter } from '../lib/server/ai/router';
 import { getDefaultCharacterProfile } from '../lib/server/db/queries/characters';
+import { getOrCreateDefaultUser } from '../lib/server/chat/profiles';
 
 function createMockEvent(request: Request): RequestEvent<Record<string, string>, '/api/chat'> {
 	return {
@@ -52,23 +52,10 @@ describe.skipIf(!databaseAvailable)('Memory Cascade and Truncation Sweeper Tests
 			}
 		}
 
-		// Clean up or find/create test user
-		const existingUser = await db
-			.select()
-			.from(users)
-			.where(eq(users.displayName, 'Cascade Test User'))
-			.limit(1);
-		if (existingUser.length > 0) {
-			testUserId = existingUser[0].id;
-		} else {
-			const [user] = await db
-				.insert(users)
-				.values({
-					displayName: 'Cascade Test User'
-				})
-				.returning();
-			testUserId = user.id;
-		}
+		// Chat routes resolve the single local user, so the fixture must use that
+		// same owner now that conversation lookups are user-scoped.
+		const defaultUser = await getOrCreateDefaultUser();
+		testUserId = defaultUser.id;
 
 		// Create a test conversation
 		const [conv] = await db
@@ -86,10 +73,6 @@ describe.skipIf(!databaseAvailable)('Memory Cascade and Truncation Sweeper Tests
 		// Clean up conversation
 		if (testConversationId) {
 			await db.delete(conversations).where(eq(conversations.id, testConversationId));
-		}
-		// Clean up test user
-		if (testUserId) {
-			await db.delete(users).where(eq(users.id, testUserId));
 		}
 		// Close DB connection
 		await client.end();
@@ -247,7 +230,8 @@ describe.skipIf(!databaseAvailable)('Memory Cascade and Truncation Sweeper Tests
 		const payload = JSON.stringify({
 			conversationId: testConversationId,
 			message: 'T3 user message (edited!)',
-			editId: msg3.id
+			editId: msg3.id,
+			stream: false
 		});
 
 		const request = new Request('http://localhost/api/chat', {

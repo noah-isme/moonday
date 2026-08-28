@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { parseArgs, CliUsageError } from '../cli/args';
+import {
+	formatConfiguredChatDefault,
+	inspectConfiguredChatDefaults,
+	parseArgs,
+	CliUsageError
+} from '../cli/args';
 
 describe('CLI argument parsing', () => {
 	it('defaults to interactive repl with no arguments', () => {
@@ -73,6 +78,8 @@ describe('CLI argument parsing', () => {
 
 	it('rejects missing flag values', () => {
 		expect(() => parseArgs(['--model'])).toThrow(/requires a value/);
+		expect(() => parseArgs(['--model='])).toThrow(/requires a value/);
+		expect(() => parseArgs(['--model', '--debug'])).toThrow(/requires a value/);
 		expect(() => parseArgs(['--file'])).toThrow(/requires a value/);
 	});
 
@@ -83,5 +90,24 @@ describe('CLI argument parsing', () => {
 
 	it('rejects empty prompts', () => {
 		expect(() => parseArgs(['   '])).toThrow(/empty/i);
+	});
+
+	it('labels configured provider/model defaults separately from the router route', () => {
+		const defaults = inspectConfiguredChatDefaults(
+			{ provider: 'deepseek', model: 'deepseek-chat' },
+			{ DEFAULT_AI_PROVIDER: 'groq', DEFAULT_AI_MODEL: 'openai/gpt-oss-20b' }
+		);
+
+		expect(formatConfiguredChatDefault(defaults)).toBe('groq / openai/gpt-oss-20b');
+	});
+
+	it('marks an invalid configured provider without pretending it is usable', () => {
+		const defaults = inspectConfiguredChatDefaults(
+			{ provider: 'deepseek', model: 'deepseek-chat' },
+			{ DEFAULT_AI_PROVIDER: 'not-a-provider', DEFAULT_AI_MODEL: 'model-x' }
+		);
+
+		expect(defaults.configuredProviderIsKnown).toBe(false);
+		expect(formatConfiguredChatDefault(defaults)).toContain('[invalid provider]');
 	});
 });

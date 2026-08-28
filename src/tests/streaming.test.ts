@@ -9,7 +9,14 @@ import { aiRouter } from '../lib/server/ai/router';
 import type { ChatStreamChunk, GenerateChatResult } from '../lib/server/ai/types';
 import { db } from '../lib/server/db/client';
 import { messages } from '../lib/server/db/schema';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+import { loadConfig } from '../lib/server/config';
+
+const providerTestConfig = loadConfig({
+	DEEPSEEK_API_KEY: 'mock-deepseek-key',
+	ANTHROPIC_API_KEY: 'mock-claude-key',
+	GROQ_API_KEY: 'mock-groq-key'
+});
 
 function createMockChatEvent(request: Request): RequestEvent<Record<string, string>, '/api/chat'> {
 	return {
@@ -54,8 +61,8 @@ vi.mock('$env/dynamic/private', async () => {
 			ANTHROPIC_API_KEY: 'mock-claude-key',
 			GROQ_API_KEY: 'mock-groq-key',
 			DEEPSEEK_BASE_URL: 'https://api.deepseek.com',
-			CLAUDE_MODEL: 'claude-3-5-sonnet-latest',
-			DEFAULT_AI_MODEL: 'deepseek-chat',
+			CLAUDE_MODEL: 'claude-sonnet-5',
+			DEFAULT_AI_MODEL: 'deepseek-v4-flash',
 			ENABLE_VECTOR_SEARCH: 'true',
 			ENABLE_MEMORY_EXTRACTION: 'true',
 			ENCRYPTION_KEY: 'abcdefghijklmnopqrstuvwxyz123456'
@@ -89,7 +96,7 @@ describe('AI Streaming Providers', () => {
 	});
 
 	it('DeepSeekProvider should parse OpenAI SSE chunks and yield content', async () => {
-		const provider = new DeepSeekProvider();
+		const provider = new DeepSeekProvider(providerTestConfig);
 
 		const mockResponse = createMockStreamResponse([
 			'data: {"choices":[{"delta":{"content":"Hello"}}],"usage":null}\n',
@@ -114,7 +121,7 @@ describe('AI Streaming Providers', () => {
 				expect(value).toEqual({
 					content: 'Hello world',
 					provider: 'deepseek',
-					model: 'deepseek-chat',
+					model: 'deepseek-v4-flash',
 					inputTokens: 10,
 					outputTokens: 5,
 					latencyMs: expect.any(Number)
@@ -128,7 +135,7 @@ describe('AI Streaming Providers', () => {
 	});
 
 	it('ClaudeProvider should parse Anthropic SSE events and yield content', async () => {
-		const provider = new ClaudeProvider();
+		const provider = new ClaudeProvider(providerTestConfig);
 
 		const mockResponse = createMockStreamResponse([
 			'event: message_start\n',
@@ -159,7 +166,7 @@ describe('AI Streaming Providers', () => {
 				expect(value).toEqual({
 					content: 'Hi there',
 					provider: 'claude',
-					model: 'claude-3-5-sonnet-latest',
+					model: 'claude-sonnet-5',
 					inputTokens: 15,
 					outputTokens: 8,
 					latencyMs: expect.any(Number)
@@ -173,7 +180,7 @@ describe('AI Streaming Providers', () => {
 	});
 
 	it('GroqProvider should parse OpenAI SSE chunks and yield content', async () => {
-		const provider = new GroqProvider();
+		const provider = new GroqProvider(providerTestConfig);
 
 		const mockResponse = createMockStreamResponse([
 			'data: {"choices":[{"delta":{"content":"Hello"}}],"usage":null}\n',
@@ -213,7 +220,7 @@ describe('AI Streaming Providers', () => {
 	});
 
 	it('GroqProvider should handle standard non-stream responses', async () => {
-		const provider = new GroqProvider();
+		const provider = new GroqProvider(providerTestConfig);
 
 		const mockResponse = {
 			ok: true,
@@ -242,8 +249,32 @@ describe('AI Streaming Providers', () => {
 		});
 	});
 
+	it('propagates cancellation signals to provider HTTP requests', async () => {
+		const provider = new DeepSeekProvider(providerTestConfig);
+		const controller = new AbortController();
+		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					choices: [{ message: { content: 'cancel-aware' } }]
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			)
+		);
+
+		await provider.generateChat({
+			messages: [{ role: 'user', content: 'Hi' }],
+			stream: false,
+			signal: controller.signal
+		});
+
+		expect(fetchMock).toHaveBeenCalledWith(
+			expect.stringContaining('/chat/completions'),
+			expect.objectContaining({ signal: controller.signal })
+		);
+	});
+
 	it('GroqProvider should handle 401 error responses', async () => {
-		const provider = new GroqProvider();
+		const provider = new GroqProvider(providerTestConfig);
 
 		const mockResponse = {
 			ok: false,
@@ -260,7 +291,7 @@ describe('AI Streaming Providers', () => {
 				messages: [{ role: 'user', content: 'Hi' }],
 				stream: false
 			})
-		).rejects.toThrow('Unauthorized access to Groq: Please verify your GROQ_API_KEY.');
+		).rejects.toThrow('Groq authentication failed. Check the configured API key and permissions.');
 	});
 });
 
@@ -276,7 +307,7 @@ describe.skipIf(!databaseAvailable)('SvelteKit POST /api/chat SSE endpoint', () 
 			return {
 				content: 'Hello world',
 				provider: 'deepseek' as const,
-				model: 'deepseek-chat',
+				model: 'deepseek-v4-flash',
 				inputTokens: 12,
 				outputTokens: 6,
 				latencyMs: 150
@@ -288,7 +319,7 @@ describe.skipIf(!databaseAvailable)('SvelteKit POST /api/chat SSE endpoint', () 
 				return {
 					content: 'Testing SSE Streaming',
 					provider: 'deepseek' as const,
-					model: 'deepseek-chat'
+					model: 'deepseek-v4-flash'
 				};
 			}
 			if (options.stream) {
@@ -301,7 +332,7 @@ describe.skipIf(!databaseAvailable)('SvelteKit POST /api/chat SSE endpoint', () 
 			return {
 				content: 'Hello world',
 				provider: 'deepseek' as const,
-				model: 'deepseek-chat'
+				model: 'deepseek-v4-flash'
 			};
 		});
 
@@ -371,5 +402,90 @@ describe.skipIf(!databaseAvailable)('SvelteKit POST /api/chat SSE endpoint', () 
 		expect(persistedAssistant.role).toBe('assistant');
 		expect(persistedAssistant.emotionLabel).toBe(startEvent.emotion.primaryEmotion);
 		expect(persistedAssistant.moodScore).toBe(startEvent.emotion.moodScore);
+	});
+
+	it('should emit one terminal error and persist no partial assistant after a provider failure', async () => {
+		async function* failingGenerator() {
+			yield 'partial output';
+			const error = new Error('fetch failed after partial output') as Error & { status?: number };
+			error.status = 503;
+			throw error;
+		}
+
+		vi.spyOn(aiRouter, 'generateChat').mockImplementation(async (taskType, options) => {
+			if (taskType === 'emotional_reason') {
+				return {
+					content: JSON.stringify({
+						primaryEmotion: 'neutral',
+						moodScore: 0,
+						confidence: 0.9,
+						shouldStoreMemory: false
+					}),
+					provider: 'deepseek' as const,
+					model: 'mock-emotion'
+				};
+			}
+			if (options.stream) {
+				return failingGenerator() as unknown as AsyncGenerator<
+					ChatStreamChunk,
+					GenerateChatResult,
+					unknown
+				>;
+			}
+			return {
+				content: 'unused',
+				provider: 'deepseek' as const,
+				model: 'mock-chat'
+			};
+		});
+
+		const request = new Request('http://localhost/api/chat', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				message: 'provider failure after partial output',
+				stream: true
+			})
+		});
+		const response = await chatPOST(createMockChatEvent(request));
+		const reader = response.body?.getReader();
+		expect(reader).toBeDefined();
+
+		const decoder = new TextDecoder();
+		let buffer = '';
+		const events: Array<Record<string, unknown>> = [];
+		while (true) {
+			const { done, value } = await reader!.read();
+			if (done) break;
+			buffer += decoder.decode(value);
+			const lines = buffer.split(/\r?\n/);
+			buffer = lines.pop() || '';
+			for (const line of lines) {
+				if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)));
+			}
+		}
+
+		expect(events.map((event) => event.type)).toEqual(['start', 'token', 'error']);
+		expect(events.at(-1)).toEqual({
+			type: 'error',
+			error: {
+				code: 'AI_PROVIDER_UNAVAILABLE',
+				message:
+					'The selected AI provider is temporarily unavailable. Check your connection, then retry or choose another provider.'
+			}
+		});
+
+		const conversationId = events[0].conversationId as string;
+		const assistants = await db
+			.select()
+			.from(messages)
+			.where(and(eq(messages.conversationId, conversationId), eq(messages.role, 'assistant')));
+		const users = await db
+			.select()
+			.from(messages)
+			.where(and(eq(messages.conversationId, conversationId), eq(messages.role, 'user')));
+		expect(assistants).toHaveLength(1); // greeting only; partial output is discarded
+		expect(users).toHaveLength(1);
+		expect(users[0].content).toBe('provider failure after partial output');
 	});
 });

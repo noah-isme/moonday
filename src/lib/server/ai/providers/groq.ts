@@ -1,4 +1,4 @@
-import { env } from '$env/dynamic/private';
+import { getConfig, type MoondayConfig } from '../../config';
 import type {
 	AIProvider,
 	GenerateChatOptions,
@@ -6,10 +6,13 @@ import type {
 	ChatStreamChunk
 } from '../types';
 import { searchToolsSpecification, executeTool } from '../../tools/browser';
-
-interface ProviderError extends Error {
-	status?: number;
-}
+import { DEFAULT_CHAT_EXECUTION_CONTEXT, assertToolRequestAllowed } from '../../capabilities';
+import {
+	createProviderConfigError,
+	createProviderError,
+	providerErrorFromResponse,
+	providerNetworkError
+} from '../errors';
 
 interface GroqMessage {
 	role: 'system' | 'user' | 'assistant' | 'tool';
@@ -42,36 +45,14 @@ interface GroqResponse {
 	};
 }
 
-async function handleResponseError(response: Response): Promise<never> {
-	const errorText = await response.text();
-	let errorMessage = `Groq API error: ${response.status} ${response.statusText}`;
-
-	if (response.status === 401) {
-		errorMessage = 'Unauthorized access to Groq: Please verify your GROQ_API_KEY.';
-	} else if (response.status === 429) {
-		errorMessage = 'Groq API rate limit exceeded. Please try again later.';
-	} else if (response.status >= 500) {
-		errorMessage = 'Groq service error: The AI provider is temporarily unavailable.';
-	} else {
-		try {
-			const parsed = JSON.parse(errorText);
-			if (parsed.error?.message) {
-				errorMessage = `Groq API error: ${parsed.error.message}`;
-			}
-		} catch {
-			if (errorText) {
-				errorMessage += ` - ${errorText}`;
-			}
-		}
-	}
-
-	const error: ProviderError = new Error(errorMessage);
-	error.status = response.status;
-	throw error;
+async function handleResponseError(response: Response, model: string): Promise<never> {
+	throw await providerErrorFromResponse('groq', model, response);
 }
 
 export class GroqProvider implements AIProvider {
 	name = 'groq' as const;
+
+	constructor(private readonly config: MoondayConfig = getConfig()) {}
 
 	generateChat(
 		options: GenerateChatOptions & { stream: true }
@@ -83,6 +64,11 @@ export class GroqProvider implements AIProvider {
 	async generateChat(
 		options: GenerateChatOptions
 	): Promise<GenerateChatResult | AsyncGenerator<ChatStreamChunk, GenerateChatResult, unknown>> {
+		if (options.enableWebSearch) {
+			assertToolRequestAllowed(options.executionContext || DEFAULT_CHAT_EXECUTION_CONTEXT, {
+				requiredCapabilities: ['browser']
+			});
+		}
 		if (options.stream) {
 			return this.generateChatStream(options);
 		}
@@ -90,13 +76,16 @@ export class GroqProvider implements AIProvider {
 	}
 
 	private async generateChatStandard(options: GenerateChatOptions): Promise<GenerateChatResult> {
-		const apiKey = process.env.GROQ_API_KEY || env.GROQ_API_KEY;
+		const providerConfig = this.config.ai.providers.groq;
+		const apiKey = providerConfig.apiKey;
 		if (!apiKey) {
-			throw new Error('GROQ_API_KEY is not set');
+			throw createProviderConfigError('groq', 'GROQ_API_KEY');
 		}
 
-		const model = options.model || env.DEFAULT_AI_MODEL || 'llama-3.3-70b-versatile';
+		const model = options.model || providerConfig.model;
+		const baseUrl = providerConfig.baseUrl;
 		const startTime = Date.now();
+		const executionContext = options.executionContext || DEFAULT_CHAT_EXECUTION_CONTEXT;
 
 		const requestMessages = [...options.messages];
 		const currentTools = options.enableWebSearch ? searchToolsSpecification : undefined;
@@ -119,23 +108,24 @@ export class GroqProvider implements AIProvider {
 				body.tools = currentTools;
 			}
 
-			response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+			response = await fetch(`${baseUrl}/chat/completions`, {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
 					Authorization: `Bearer ${apiKey}`
 				},
+				signal: options.signal,
 				body: JSON.stringify(body)
 			});
 		} catch (e: unknown) {
-			const errMessage = e instanceof Error ? e.message : String(e);
-			const networkError: ProviderError = new Error(`Groq network error: ${errMessage}`);
-			networkError.status = 503;
-			throw networkError;
+			if (options.signal?.aborted || (e instanceof Error && e.name === 'AbortError')) {
+				throw e;
+			}
+			throw providerNetworkError('groq', model, e);
 		}
 
 		if (!response.ok) {
-			await handleResponseError(response);
+			await handleResponseError(response, model);
 		}
 
 		const data = (await response.json()) as GroqResponse;
@@ -157,15 +147,20 @@ export class GroqProvider implements AIProvider {
 			// Execute tool calls
 			for (const toolCall of message.tool_calls) {
 				const toolName = toolCall.function.name;
-				let toolArgs = {};
+				assertToolRequestAllowed(executionContext, {
+					requiredCapabilities:
+						toolName === 'web_search' || toolName === 'deep_read' ? ['browser'] : []
+				});
+				let toolArgs: unknown;
 				try {
 					toolArgs = JSON.parse(toolCall.function.arguments);
-				} catch (e) {
-					console.error('Failed to parse tool arguments:', e);
+				} catch {
+					console.error('Failed to parse tool arguments; refusing the tool request.');
+					throw new Error('Invalid tool arguments returned by the provider.');
 				}
 
 				// Execute tool
-				const toolResult = await executeTool(toolName, toolArgs);
+				const toolResult = await executeTool(toolName, toolArgs, executionContext);
 
 				// Push tool response
 				requestMessages.push({
@@ -179,12 +174,13 @@ export class GroqProvider implements AIProvider {
 			// Do second request to Groq without tools to summarize
 			let secondResponse: Response;
 			try {
-				secondResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+				secondResponse = await fetch(`${baseUrl}/chat/completions`, {
 					method: 'POST',
 					headers: {
 						'Content-Type': 'application/json',
 						Authorization: `Bearer ${apiKey}`
 					},
+					signal: options.signal,
 					body: JSON.stringify({
 						model,
 						messages: requestMessages.map((m) => ({
@@ -199,14 +195,14 @@ export class GroqProvider implements AIProvider {
 					})
 				});
 			} catch (e: unknown) {
-				const errMessage = e instanceof Error ? e.message : String(e);
-				const networkError: ProviderError = new Error(`Groq network error: ${errMessage}`);
-				networkError.status = 503;
-				throw networkError;
+				if (options.signal?.aborted || (e instanceof Error && e.name === 'AbortError')) {
+					throw e;
+				}
+				throw providerNetworkError('groq', model, e);
 			}
 
 			if (!secondResponse.ok) {
-				await handleResponseError(secondResponse);
+				await handleResponseError(secondResponse, model);
 			}
 
 			const secondData = (await secondResponse.json()) as GroqResponse;
@@ -240,26 +236,30 @@ export class GroqProvider implements AIProvider {
 	private async generateChatStream(
 		options: GenerateChatOptions
 	): Promise<AsyncGenerator<ChatStreamChunk, GenerateChatResult, unknown>> {
-		const apiKey = process.env.GROQ_API_KEY || env.GROQ_API_KEY;
+		const providerConfig = this.config.ai.providers.groq;
+		const apiKey = providerConfig.apiKey;
 		if (!apiKey) {
-			throw new Error('GROQ_API_KEY is not set');
+			throw createProviderConfigError('groq', 'GROQ_API_KEY');
 		}
 
-		const model = options.model || env.DEFAULT_AI_MODEL || 'llama-3.3-70b-versatile';
+		const model = options.model || providerConfig.model;
+		const baseUrl = providerConfig.baseUrl;
 		const startTime = Date.now();
 		const requestMessages = [...options.messages];
+		const executionContext = options.executionContext || DEFAULT_CHAT_EXECUTION_CONTEXT;
 		const currentTools = options.enableWebSearch ? searchToolsSpecification : undefined;
 
 		// If web search is disabled, we do a direct stream call from the beginning
 		if (!options.enableWebSearch) {
 			let response: Response;
 			try {
-				response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+				response = await fetch(`${baseUrl}/chat/completions`, {
 					method: 'POST',
 					headers: {
 						'Content-Type': 'application/json',
 						Authorization: `Bearer ${apiKey}`
 					},
+					signal: options.signal,
 					body: JSON.stringify({
 						model,
 						messages: requestMessages.map((m) => ({
@@ -278,19 +278,25 @@ export class GroqProvider implements AIProvider {
 					})
 				});
 			} catch (e: unknown) {
-				const errMessage = e instanceof Error ? e.message : String(e);
-				const networkError: ProviderError = new Error(`Groq network error: ${errMessage}`);
-				networkError.status = 503;
-				throw networkError;
+				if (options.signal?.aborted || (e instanceof Error && e.name === 'AbortError')) {
+					throw e;
+				}
+				throw providerNetworkError('groq', model, e);
 			}
 
 			if (!response.ok) {
-				await handleResponseError(response);
+				await handleResponseError(response, model);
 			}
 
 			const reader = response.body?.getReader();
 			if (!reader) {
-				throw new Error('Response body is not readable');
+				throw createProviderError({
+					provider: 'groq',
+					model,
+					status: 503,
+					category: 'provider_unavailable',
+					message: 'Groq returned a response without a readable stream.'
+				});
 			}
 
 			async function* makeDirectGenerator() {
@@ -354,6 +360,11 @@ export class GroqProvider implements AIProvider {
 						}
 					}
 				} finally {
+					try {
+						await reader!.cancel();
+					} catch {
+						// The provider may already have closed the stream.
+					}
 					reader!.releaseLock();
 				}
 
@@ -374,12 +385,13 @@ export class GroqProvider implements AIProvider {
 		// Otherwise, if enableWebSearch is true, execute the agentic loop (non-streaming first, then streaming second)
 		let response: Response;
 		try {
-			response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+			response = await fetch(`${baseUrl}/chat/completions`, {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
 					Authorization: `Bearer ${apiKey}`
 				},
+				signal: options.signal,
 				body: JSON.stringify({
 					model,
 					messages: requestMessages.map((m) => ({
@@ -395,14 +407,14 @@ export class GroqProvider implements AIProvider {
 				})
 			});
 		} catch (e: unknown) {
-			const errMessage = e instanceof Error ? e.message : String(e);
-			const networkError: ProviderError = new Error(`Groq network error: ${errMessage}`);
-			networkError.status = 503;
-			throw networkError;
+			if (options.signal?.aborted || (e instanceof Error && e.name === 'AbortError')) {
+				throw e;
+			}
+			throw providerNetworkError('groq', model, e);
 		}
 
 		if (!response.ok) {
-			await handleResponseError(response);
+			await handleResponseError(response, model);
 		}
 
 		// Check if it's a stream response (in case unit tests mock it)
@@ -410,7 +422,13 @@ export class GroqProvider implements AIProvider {
 		if (contentType?.includes('text/event-stream') || typeof response.json !== 'function') {
 			const reader = response.body?.getReader();
 			if (!reader) {
-				throw new Error('Response body is not readable');
+				throw createProviderError({
+					provider: 'groq',
+					model,
+					status: 503,
+					category: 'provider_unavailable',
+					message: 'Groq returned a response without a readable stream.'
+				});
 			}
 
 			async function* makeMockStreamGenerator() {
@@ -454,6 +472,11 @@ export class GroqProvider implements AIProvider {
 						}
 					}
 				} finally {
+					try {
+						await reader!.cancel();
+					} catch {
+						// The provider may already have closed the stream.
+					}
 					reader!.releaseLock();
 				}
 
@@ -494,15 +517,20 @@ export class GroqProvider implements AIProvider {
 				// Execute tool calls
 				for (const toolCall of message.tool_calls) {
 					const toolName = toolCall.function.name;
-					let toolArgs = {};
+					assertToolRequestAllowed(executionContext, {
+						requiredCapabilities:
+							toolName === 'web_search' || toolName === 'deep_read' ? ['browser'] : []
+					});
+					let toolArgs: unknown;
 					try {
 						toolArgs = JSON.parse(toolCall.function.arguments);
-					} catch (e) {
-						console.error('Failed to parse tool arguments:', e);
+					} catch {
+						console.error('Failed to parse tool arguments; refusing the tool request.');
+						throw new Error('Invalid tool arguments returned by the provider.');
 					}
 
 					// Execute tool
-					const toolResult = await executeTool(toolName, toolArgs);
+					const toolResult = await executeTool(toolName, toolArgs, executionContext);
 
 					// Push tool response
 					requestMessages.push({
@@ -516,12 +544,13 @@ export class GroqProvider implements AIProvider {
 				// Do second request (streaming the final result)
 				let secondResponse: Response;
 				try {
-					secondResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+					secondResponse = await fetch(`${baseUrl}/chat/completions`, {
 						method: 'POST',
 						headers: {
 							'Content-Type': 'application/json',
 							Authorization: `Bearer ${apiKey}`
 						},
+						signal: options.signal,
 						body: JSON.stringify({
 							model,
 							messages: requestMessages.map((m) => ({
@@ -540,19 +569,25 @@ export class GroqProvider implements AIProvider {
 						})
 					});
 				} catch (e: unknown) {
-					const errMessage = e instanceof Error ? e.message : String(e);
-					const networkError: ProviderError = new Error(`Groq network error: ${errMessage}`);
-					networkError.status = 503;
-					throw networkError;
+					if (options.signal?.aborted || (e instanceof Error && e.name === 'AbortError')) {
+						throw e;
+					}
+					throw providerNetworkError('groq', model, e);
 				}
 
 				if (!secondResponse.ok) {
-					await handleResponseError(secondResponse);
+					await handleResponseError(secondResponse, model);
 				}
 
 				const reader = secondResponse.body?.getReader();
 				if (!reader) {
-					throw new Error('Response body is not readable');
+					throw createProviderError({
+						provider: 'groq',
+						model,
+						status: 503,
+						category: 'provider_unavailable',
+						message: 'Groq returned a response without a readable stream.'
+					});
 				}
 
 				const decoder = new TextDecoder();
@@ -614,6 +649,11 @@ export class GroqProvider implements AIProvider {
 						}
 					}
 				} finally {
+					try {
+						await reader.cancel();
+					} catch {
+						// The provider may already have closed the stream.
+					}
 					reader.releaseLock();
 				}
 

@@ -124,4 +124,28 @@ describe.skipIf(!databaseAvailable)('Hybrid Memory Retrieve Engine', () => {
 			embeddingService.getEmbedding = originalGetEmbedding;
 		}
 	});
+
+	it('keeps metadata-only memories usable through lexical fallback', async () => {
+		const originalGetEmbedding = embeddingService.getEmbedding;
+		embeddingService.getEmbedding = async () => {
+			throw new Error('local embedding runtime unavailable');
+		};
+
+		try {
+			await clearAllLocalData(testUserId);
+			const memoryId = await saveMemory(testUserId, {
+				type: 'project_memory',
+				title: 'Moonday project',
+				content: 'The user is building a private moon companion.',
+				importance: 7,
+				confidence: 0.95
+			});
+
+			expect(memoryId).not.toBeNull();
+			const context = await retrieveMemories(testUserId, 'moon companion', 5, 0.5);
+			expect(context).toContain('The user is building a private moon companion.');
+		} finally {
+			embeddingService.getEmbedding = originalGetEmbedding;
+		}
+	});
 });

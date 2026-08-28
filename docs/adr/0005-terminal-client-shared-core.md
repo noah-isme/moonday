@@ -41,25 +41,41 @@ Terminal access does not imply shell permission. In chat mode Moonday must not
 execute shell commands, read arbitrary files, scan repositories, or invoke
 tools. The only outside data entering a turn is data the user explicitly
 piped or named, and it is wrapped as untrusted reference material, never as
-instructions. A source-level audit test guards the chat path against shell,
-filesystem, and tool imports.
+instructions. Source-level and behavioral policy tests guard the chat path
+against shell, filesystem, browser, device-control, and tool access.
 
-The web chat route keeps its own HTTP-coupled orchestration for now (it also
-covers edit, reroll, and multimodal paths the CLI does not); converging it onto
-`chat/turn.ts` is intended future work, deliberately not bundled into this
-change to avoid destabilizing a well-tested route.
+Ordinary plain-text web chat now drives `chat/turn.ts` through a small SSE/JSON
+adapter. The web route retains dedicated HTTP-coupled orchestration only for
+web-specific variants — edit, reroll, multimodal input, co-viewer behavior, and
+explicit web search. Those variants must preserve the same persistence and
+capability rules without turning the shared service into one giant transport
+function.
 
 ## Consequences
 
 - Provider credentials, prompts, memory boundaries, and persistence semantics
   are identical across clients by construction (ADR 0003, ADR 0004).
-- `$lib/server` modules read SvelteKit's `$env/*` virtual modules; the CLI maps
-  them onto `process.env` through a Bun runtime shim loaded only by the CLI
-  entrypoint. Shared modules are unchanged, and web/test behavior is unaffected.
+- Runtime configuration is parsed by the framework-neutral
+  `src/lib/server/config/` module. SvelteKit is used only by
+  `config/runtime.ts` to adapt `$env/dynamic/private`; the CLI's small Bun shim
+  satisfies that single adapter boundary. Provider and core modules do not read
+  `$env/*` directly.
 - The CLI owns process lifecycle (closing the postgres client) so one-shot
   commands exit promptly; long-lived server processes are unaffected.
-- Cancelling a response (Ctrl+C) never persists a partial assistant message,
-  matching web semantics.
+- Once a turn has inserted the user row, cancellation leaves that row in the
+  conversation. No partial assistant text or provider log is persisted. The
+  assistant row and its provider log commit together only after the provider
+  stream completes. If cancellation races after that completion transaction,
+  the complete assistant response may remain; it is never a partial response.
+- Every request carries an immutable execution context. Ordinary CLI and web
+  chat deny shell, filesystem, browser, tools, and device-control capabilities;
+  explicit stdin and `--file` inputs are separate, untrusted, transient input
+  channels. A tool name or prompt cannot elevate this policy.
 - Any future tool, shell, or agent capability must go through an explicit
   permission layer and a new ADR before implementation — it must never be
   inferred from the fact that the client happens to run in a terminal.
+
+The local web process is served by the explicit Node adapter and is loopback
+only in this MVP. `config/runtime.ts` remains the one SvelteKit environment
+adapter because SvelteKit's `.env` loading is not available to a plain Bun
+process; the parser and all application consumers remain framework-neutral.

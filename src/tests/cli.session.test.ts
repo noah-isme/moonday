@@ -44,8 +44,10 @@ vi.mock('$env/dynamic/private', async () => {
 import {
 	formatRelativeTime,
 	formatConversationHistory,
+	resolveConversationFromRows,
 	resolveConversation,
-	runTurnToStdout
+	runTurnToStdout,
+	type ConversationSummary
 } from '../cli/session';
 import { CliError } from '../cli/errors';
 import { db, client } from '../lib/server/db/client';
@@ -81,6 +83,51 @@ describe('time and history formatting', () => {
 		expect(output).toContain('82f1abcd');
 		expect(output).toContain('systemd restart issue');
 		expect(output.split('\n')[0]).toContain('Title');
+	});
+
+	it('extends displayed prefixes when history rows collide', () => {
+		const output = formatConversationHistory([
+			{
+				id: '82f1abcd-0000-0000-0000-000000000000',
+				updatedAt: new Date(),
+				title: 'first'
+			} as never,
+			{
+				id: '82f1abcd-1111-1111-1111-111111111111',
+				updatedAt: new Date(),
+				title: 'second'
+			} as never
+		]);
+
+		expect(output).toContain('82f1abcd-0');
+		expect(output).toContain('82f1abcd-1');
+	});
+});
+
+describe('conversation reference resolution', () => {
+	const rows = [
+		{
+			id: '82f1abcd-0000-0000-0000-000000000000',
+			updatedAt: new Date('2026-08-27T12:00:00Z'),
+			title: 'first'
+		},
+		{
+			id: '82f1abcd-1111-1111-1111-111111111111',
+			updatedAt: new Date('2026-08-27T11:00:00Z'),
+			title: 'second'
+		}
+	] as unknown as ConversationSummary[];
+
+	it('rejects ambiguous prefixes instead of guessing', () => {
+		expect(() => resolveConversationFromRows(rows, '82f1abcd')).toThrow(
+			/ambiguous.*Use more characters or the full id/
+		);
+	});
+
+	it('accepts case-insensitive full ids and whitespace around references', () => {
+		expect(resolveConversationFromRows(rows, ' 82F1ABCD-1111-1111-1111-111111111111 ').id).toBe(
+			rows[1].id
+		);
 	});
 });
 
@@ -192,6 +239,30 @@ describe('runTurnToStdout', () => {
 		expect(errors.join('\n')).not.toMatch(/^\s+at /m);
 	});
 
+	it('redacts provider secrets from normal and debug error output', async () => {
+		turnControl.events = [
+			{
+				type: 'error',
+				error: {
+					code: 'PROVIDER_AUTH_ERROR',
+					message: 'Authorization: Bearer normal-secret',
+					detail: 'response x-api-key=debug-secret'
+				}
+			}
+		];
+		const errors: string[] = [];
+		vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+			errors.push(args.join(' '));
+		});
+
+		await runTurnToStdout({ message: 'hi' }, { debug: true });
+
+		const output = errors.join('\n');
+		expect(output).not.toContain('normal-secret');
+		expect(output).not.toContain('debug-secret');
+		expect(output).toContain('[REDACTED]');
+	});
+
 	it('prints memory suggestions to stderr, not stdout', async () => {
 		turnControl.events = [
 			{
@@ -248,5 +319,32 @@ describe('runTurnToStdout', () => {
 		setTimeout(() => abort.abort(), 20);
 		const outcome = await runTurnToStdout({ message: 'hi' }, { signal: abort.signal });
 		expect(outcome).toEqual({ ok: false, cancelled: true, conversationId: 'conv-4' });
+	});
+
+	it('does not consume events after the terminal done event', async () => {
+		turnControl.events = [
+			{ type: 'token', content: 'ok' },
+			{
+				type: 'done',
+				conversationId: 'conv-5',
+				conversationTitle: null,
+				assistantMessageId: 'a1',
+				userMessageId: 'u1',
+				provider: 'deepseek',
+				model: 'm',
+				pendingMemories: []
+			},
+			{ type: 'token', content: 'must not be written' }
+		];
+		const writes: string[] = [];
+		vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown) => {
+			writes.push(String(chunk));
+			return true;
+		}) as typeof process.stdout.write);
+
+		const outcome = await runTurnToStdout({ message: 'hi' });
+
+		expect(outcome.ok).toBe(true);
+		expect(writes.join('')).toBe('ok\n');
 	});
 });

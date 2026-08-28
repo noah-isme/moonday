@@ -12,6 +12,9 @@ import {
 import { embeddingService } from '$lib/server/ai/embeddings';
 import { z } from 'zod';
 import { isSensitiveContent } from '$lib/server/memory/extract';
+import { logError, logWarn } from '$lib/server/logging';
+import { promiseWithTimeout } from '$lib/server/ai/timeout';
+import { DEFAULT_SEMANTIC_RETRIEVAL_TIMEOUT_MS } from '$lib/server/memory/retrieve';
 
 interface MemoryInsertValues {
 	userId: string;
@@ -104,7 +107,7 @@ export const GET: RequestHandler = async () => {
 		const list = await getMemoriesByUserId(user.id);
 		return json(list);
 	} catch (error: unknown) {
-		console.error('Error in GET /api/memories:', error);
+		logError('memories.route_failed', error, { route: '/api/memories', operation: 'list' });
 		let status = 500;
 		let code = 'INTERNAL_SERVER_ERROR';
 		let message = 'An unexpected error occurred';
@@ -218,40 +221,41 @@ export const POST: RequestHandler = async ({ request }) => {
 			);
 		}
 
-		// Generate embedding first (needed for similarity check and storing)
-		let embedding: number[] = [];
+		// Generate an embedding when available. Metadata persistence remains useful
+		// without vector search; chat retrieval falls back to lexical ranking.
+		let embedding: number[] | undefined;
 		try {
 			const embeddingText = `${validated.title}: ${validated.content}`;
-			embedding = await embeddingService.getEmbedding(embeddingText);
-		} catch (embErr) {
-			console.error('Failed to generate embedding for similarity check:', embErr);
-			return json(
-				{
-					error: {
-						code: 'EMBEDDING_ERROR',
-						message: 'Failed to generate embedding for vector search. Please try again.'
-					}
-				},
-				{ status: 500 }
+			embedding = await promiseWithTimeout(
+				embeddingService.getEmbedding(embeddingText),
+				DEFAULT_SEMANTIC_RETRIEVAL_TIMEOUT_MS,
+				'Memory embedding generation timed out.'
 			);
+		} catch {
+			logWarn('memory.embedding_unavailable', { route: '/api/memories', operation: 'create' });
 		}
 
 		// Prevent Duplicate Memories: Implement checks using cosine similarity (via pgvector semantic search)
-		try {
-			const similar = await searchMemories(user.id, embedding, 1);
-			if (similar.length > 0 && similar[0].similarity >= 0.9) {
-				return json(
-					{
-						error: {
-							code: 'DUPLICATE_MEMORY',
-							message: 'A semantically similar memory already exists.'
-						}
-					},
-					{ status: 409 }
-				);
+		if (embedding) {
+			try {
+				const similar = await searchMemories(user.id, embedding, 1);
+				if (similar.length > 0 && similar[0].similarity >= 0.9) {
+					return json(
+						{
+							error: {
+								code: 'DUPLICATE_MEMORY',
+								message: 'A semantically similar memory already exists.'
+							}
+						},
+						{ status: 409 }
+					);
+				}
+			} catch {
+				logWarn('memory.semantic_duplicate_check_unavailable', {
+					route: '/api/memories',
+					operation: 'create'
+				});
 			}
-		} catch (simErr) {
-			console.error('Failed to query similar memories for deduplication:', simErr);
 		}
 
 		// 3. Insert memory
@@ -273,22 +277,25 @@ export const POST: RequestHandler = async ({ request }) => {
 
 		const [createdMemory] = await db.insert(memories).values(insertValues).returning();
 
-		// 4. Store embedding
-		try {
-			await db.insert(memoryEmbeddings).values({
-				memoryId: createdMemory.id,
-				embedding
-			});
-		} catch (embErr) {
-			console.error(`Failed to store embedding for memory ID ${createdMemory.id}:`, embErr);
-			throw new Error('EMBEDDING_FAILURE: Failed to generate vector representation.', {
-				cause: embErr
-			});
+		// 4. Store the optional embedding. A vector-indexing failure must not undo
+		// the durable, user-requested memory record.
+		if (embedding) {
+			try {
+				await db.insert(memoryEmbeddings).values({
+					memoryId: createdMemory.id,
+					embedding
+				});
+			} catch {
+				logWarn('memory.embedding_persist_failed', {
+					route: '/api/memories',
+					operation: 'create'
+				});
+			}
 		}
 
 		return json(createdMemory, { status: 201 });
 	} catch (error: unknown) {
-		console.error('Error in POST /api/memories:', error);
+		logError('memories.route_failed', error, { route: '/api/memories', operation: 'create' });
 		let status = 500;
 		let code = 'INTERNAL_SERVER_ERROR';
 		let message = 'An unexpected error occurred';
@@ -389,29 +396,36 @@ export const PUT: RequestHandler = async ({ request }) => {
 
 		// 4. Update embedding if needed
 		if (shouldUpdateEmbedding) {
+			let embedding: number[] | undefined;
 			try {
 				const embeddingText = `${updated.title}: ${updated.content}`;
-				const embedding = await embeddingService.getEmbedding(embeddingText);
+				embedding = await promiseWithTimeout(
+					embeddingService.getEmbedding(embeddingText),
+					DEFAULT_SEMANTIC_RETRIEVAL_TIMEOUT_MS,
+					'Memory embedding generation timed out.'
+				);
+			} catch {
+				logWarn('memory.embedding_unavailable', { route: '/api/memories', operation: 'update' });
+			}
 
-				// Delete old embedding
+			try {
+				// Never leave an embedding for the previous content. If local
+				// inference is unavailable, lexical retrieval can use the metadata.
 				await db.delete(memoryEmbeddings).where(eq(memoryEmbeddings.memoryId, updated.id));
-
-				// Insert new embedding
-				await db.insert(memoryEmbeddings).values({
-					memoryId: updated.id,
-					embedding
-				});
-			} catch (embErr) {
-				console.error(`Failed to update embedding for memory ID ${updated.id}:`, embErr);
-				throw new Error('EMBEDDING_FAILURE: Failed to update vector representation.', {
-					cause: embErr
-				});
+				if (embedding) {
+					await db.insert(memoryEmbeddings).values({
+						memoryId: updated.id,
+						embedding
+					});
+				}
+			} catch {
+				logWarn('memory.embedding_persist_failed', { route: '/api/memories', operation: 'update' });
 			}
 		}
 
 		return json(updated);
 	} catch (error: unknown) {
-		console.error('Error in PUT /api/memories:', error);
+		logError('memories.route_failed', error, { route: '/api/memories', operation: 'update' });
 		let status = 500;
 		let code = 'INTERNAL_SERVER_ERROR';
 		let message = 'An unexpected error occurred';
@@ -509,7 +523,7 @@ export const DELETE: RequestHandler = async ({ request }) => {
 
 		return json({ success: true, deleted });
 	} catch (error: unknown) {
-		console.error('Error in DELETE /api/memories:', error);
+		logError('memories.route_failed', error, { route: '/api/memories', operation: 'delete' });
 		let status = 500;
 		let code = 'INTERNAL_SERVER_ERROR';
 		let message = 'An unexpected error occurred';

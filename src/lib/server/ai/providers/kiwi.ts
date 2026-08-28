@@ -1,4 +1,9 @@
-import { env } from '$env/dynamic/private';
+import {
+	DEFAULT_PROVIDER_BASE_URLS,
+	DEFAULT_PROVIDER_MODELS,
+	getConfig,
+	type MoondayConfig
+} from '../../config';
 import type {
 	AIProvider,
 	ChatMessage,
@@ -6,13 +11,16 @@ import type {
 	GenerateChatOptions,
 	GenerateChatResult
 } from '../types';
+import { DEFAULT_CHAT_EXECUTION_CONTEXT, assertToolRequestAllowed } from '../../capabilities';
+import {
+	createProviderConfigError,
+	createProviderError,
+	fetchProvider,
+	providerErrorFromResponse
+} from '../errors';
 
-export const DEFAULT_KIWI_BASE_URL = 'https://api.kiwillm.in/v1';
-export const DEFAULT_KIWI_MODEL = 'Qwen3.6-35B-A3B';
-
-interface KiwiProviderError extends Error {
-	status?: number;
-}
+export const DEFAULT_KIWI_BASE_URL = DEFAULT_PROVIDER_BASE_URLS.kiwi;
+export const DEFAULT_KIWI_MODEL = DEFAULT_PROVIDER_MODELS.kiwi;
 
 type KiwiContentBlock =
 	| { type: 'text'; text: string }
@@ -33,15 +41,6 @@ type KiwiResponse = {
 		completion_tokens?: number;
 	};
 };
-
-function apiKey() {
-	return (
-		env.KIWI_API_KEY ||
-		process.env.KIWI_API_KEY ||
-		env.KIWILLM_API_KEY ||
-		process.env.KIWILLM_API_KEY
-	);
-}
 
 function requestMessages(messages: ChatMessage[]): KiwiRequestMessage[] {
 	return messages.map(({ images, videos, ...message }) => {
@@ -68,24 +67,10 @@ function requestMessages(messages: ChatMessage[]): KiwiRequestMessage[] {
 	});
 }
 
-async function handleError(response: Response): Promise<never> {
-	const responseText = await response.text();
-	let message = `Kiwi LLM API error: ${response.status} ${response.statusText}`;
-
-	try {
-		const parsed = JSON.parse(responseText);
-		if (parsed.error?.message) message = `Kiwi LLM API error: ${parsed.error.message}`;
-	} catch {
-		if (responseText) message += ` - ${responseText}`;
-	}
-
-	const error: KiwiProviderError = new Error(message);
-	error.status = response.status;
-	throw error;
-}
-
 export class KiwiProvider implements AIProvider {
 	name = 'kiwi' as const;
+
+	constructor(private readonly config: MoondayConfig = getConfig()) {}
 
 	generateChat(
 		options: GenerateChatOptions & { stream: true }
@@ -97,16 +82,22 @@ export class KiwiProvider implements AIProvider {
 	async generateChat(
 		options: GenerateChatOptions
 	): Promise<GenerateChatResult | AsyncGenerator<ChatStreamChunk, GenerateChatResult, unknown>> {
+		if (options.enableWebSearch) {
+			assertToolRequestAllowed(options.executionContext || DEFAULT_CHAT_EXECUTION_CONTEXT, {
+				requiredCapabilities: ['browser']
+			});
+		}
 		if (options.stream) return this.generateChatStream(options);
 		return this.generateChatStandard(options);
 	}
 
 	private requestConfig(options: GenerateChatOptions, stream: boolean) {
-		const key = apiKey();
-		if (!key) throw new Error('KIWI_API_KEY is not set');
+		const providerConfig = this.config.ai.providers.kiwi;
+		const key = providerConfig.apiKey;
+		if (!key) throw createProviderConfigError('kiwi', 'KIWI_API_KEY');
 
-		const baseUrl = (env.KIWI_BASE_URL || DEFAULT_KIWI_BASE_URL).replace(/\/$/, '');
-		const model = options.model || env.KIWI_MODEL || DEFAULT_KIWI_MODEL;
+		const baseUrl = providerConfig.baseUrl;
+		const model = options.model || providerConfig.model;
 		const body: Record<string, unknown> = {
 			model,
 			messages: requestMessages(options.messages),
@@ -122,26 +113,22 @@ export class KiwiProvider implements AIProvider {
 
 	private async fetchCompletion(options: GenerateChatOptions, stream: boolean) {
 		const config = this.requestConfig(options, stream);
-		let response: Response;
-
-		try {
-			response = await fetch(`${config.baseUrl}/chat/completions`, {
+		const response = await fetchProvider(
+			'kiwi',
+			config.model,
+			`${config.baseUrl}/chat/completions`,
+			{
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
 					Authorization: `Bearer ${config.key}`
 				},
+				signal: options.signal,
 				body: JSON.stringify(config.body)
-			});
-		} catch (cause) {
-			const error: KiwiProviderError = new Error(
-				`Kiwi LLM network error: ${cause instanceof Error ? cause.message : String(cause)}`
-			);
-			error.status = 503;
-			throw error;
-		}
+			}
+		);
 
-		if (!response.ok) await handleError(response);
+		if (!response.ok) throw await providerErrorFromResponse('kiwi', config.model, response);
 		return { response, model: config.model };
 	}
 
@@ -166,7 +153,14 @@ export class KiwiProvider implements AIProvider {
 		const startTime = Date.now();
 		const { response, model } = await this.fetchCompletion(options, true);
 		const reader = response.body?.getReader();
-		if (!reader) throw new Error('Kiwi LLM response body is not readable');
+		if (!reader)
+			throw createProviderError({
+				provider: 'kiwi',
+				model,
+				status: 503,
+				category: 'provider_unavailable',
+				message: 'Kiwi returned a response without a readable stream.'
+			});
 
 		async function* streamResponse() {
 			const decoder = new TextDecoder();
@@ -203,6 +197,11 @@ export class KiwiProvider implements AIProvider {
 					}
 				}
 			} finally {
+				try {
+					await reader!.cancel();
+				} catch {
+					// The provider may already have closed the stream.
+				}
 				reader!.releaseLock();
 			}
 

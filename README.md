@@ -46,15 +46,17 @@ bun run moonday history              # list conversations
 bun run moonday continue 82f1        # continue by id prefix
 bun run moonday provider             # provider availability
 bun run moonday model                # current model routing
+bun run moonday doctor               # probe the configured provider/model
 ```
 
-Interactive commands: `/help /new /history /continue /model /provider /memory /clear /exit`.
+Interactive commands: `/help /new /history /continue /model /provider /doctor /memory /clear /exit`.
 
 The CLI runs in **chat mode**: conversation only. Terminal access does not
-imply shell permission — Moonday never reads files, runs commands, or uses
-tools unless you explicitly supply context via stdin or `--file`, and that data
-is treated as untrusted, transient context (never saved, never turned into
-memories). See [ADR 0005](docs/adr/0005-terminal-client-shared-core.md).
+imply shell permission — Moonday reads only explicitly supplied stdin or
+`--file` context, never scans or explores the filesystem, runs commands, or
+uses tools. Supplied data is untrusted, transient context (never saved, never
+turned into memories, and never a permission grant). See [ADR 0005](docs/adr/0005-terminal-client-shared-core.md)
+and [ADR 0006](docs/adr/0006-terminal-hardening-boundaries.md).
 
 To put `moonday` on your PATH, run `bun link` in the project root.
 
@@ -76,6 +78,13 @@ bun install
 bun run db:migrate
 bun run dev
 ```
+
+The checked-in default route is Groq with `openai/gpt-oss-20b`. Override
+`DEFAULT_AI_PROVIDER` and `DEFAULT_AI_MODEL` together when selecting another
+provider. `bun run moonday doctor` checks the selected model without generating
+content. Memory embeddings are best-effort: semantic search is used when the
+local model is available, with deterministic lexical retrieval as a safe
+fallback; `bun run db:backfill-embeddings` can populate missing vectors later.
 
 For Docker, pgvector, database reset, and `psql` instructions, see [Local PostgreSQL with Docker](docs/local-postgres.md).
 

@@ -4,6 +4,7 @@ import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { conversations, memories, messages, moodLogs, users } from '$lib/server/db/schema';
 import { buildDailyContinuity } from '$lib/server/continuity/daily';
+import { logError } from '$lib/server/logging';
 
 export const GET: RequestHandler = async () => {
 	try {
@@ -60,7 +61,10 @@ export const GET: RequestHandler = async () => {
 			})
 		});
 	} catch (error) {
-		console.error('Failed to build daily continuity:', error);
+		logError('daily_continuity.get_failed', error, {
+			route: 'daily-continuity',
+			operation: 'get'
+		});
 		return json(
 			{
 				error: { code: 'DAILY_CONTINUITY_UNAVAILABLE', message: 'Unable to load today’s prompt.' }

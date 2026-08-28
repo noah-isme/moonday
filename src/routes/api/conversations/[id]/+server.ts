@@ -4,6 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '$lib/server/db';
 import { conversations, users } from '$lib/server/db/schema';
+import { logError } from '$lib/server/logging';
 
 const conversationParamsSchema = z.object({ id: z.string().uuid() });
 const updateConversationSchema = z
@@ -66,7 +67,10 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 				{ status: 400 }
 			);
 		}
-		console.error('Failed to rename conversation:', error);
+		logError('conversation.route_failed', error, {
+			route: '/api/conversations/:id',
+			operation: 'update'
+		});
 		return json(
 			{
 				error: {
@@ -99,7 +103,10 @@ export const DELETE: RequestHandler = async ({ params }) => {
 				{ status: 400 }
 			);
 		}
-		console.error('Failed to delete conversation:', error);
+		logError('conversation.route_failed', error, {
+			route: '/api/conversations/:id',
+			operation: 'delete'
+		});
 		return json(
 			{
 				error: {

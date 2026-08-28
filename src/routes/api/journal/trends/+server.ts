@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db';
 import { users, moodLogs } from '$lib/server/db/schema';
 import { eq, desc } from 'drizzle-orm';
+import { logError } from '$lib/server/logging';
 
 async function getOrCreateDefaultUser() {
 	let [user] = await db.select().from(users).limit(1);
@@ -29,7 +30,10 @@ export const GET: RequestHandler = async () => {
 			.limit(200);
 		return json(logs.reverse());
 	} catch (error: unknown) {
-		console.error('Error in GET /api/journal/trends:', error);
+		logError('journal_trends.get_failed', error, {
+			route: 'journal/trends',
+			operation: 'get'
+		});
 		return json(
 			{
 				error: {

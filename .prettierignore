@@ -17,3 +17,5 @@ bun.lockb
 /graphify-out/
 /playwright-report/
 /test-results/
+/.codebuddy/
+/CODEBUDDY.md

@@ -5,6 +5,7 @@ import { db } from '$lib/server/db';
 import { characterProfiles, conversations, messages, users } from '$lib/server/db/schema';
 import { hydrateAssistantEmotions } from '$lib/server/conversations/emotion';
 import { z } from 'zod';
+import { logError } from '$lib/server/logging';
 
 const INITIAL_MESSAGE_LIMIT = 40;
 
@@ -107,7 +108,10 @@ export const GET: RequestHandler = async ({ url }) => {
 				{ status: 400 }
 			);
 		}
-		console.error('Failed to load conversations:', error);
+		logError('conversations.route_failed', error, {
+			route: '/api/conversations',
+			operation: 'list'
+		});
 		return json(
 			{
 				error: { code: 'CONVERSATIONS_UNAVAILABLE', message: 'Unable to load saved conversations.' }
@@ -258,7 +262,10 @@ export const POST: RequestHandler = async ({ request }) => {
 			{ status: 201 }
 		);
 	} catch (error) {
-		console.error('Failed to create conversation:', error);
+		logError('conversations.route_failed', error, {
+			route: '/api/conversations',
+			operation: 'create'
+		});
 		if (error instanceof z.ZodError) {
 			return json(
 				{ error: { code: 'VALIDATION_ERROR', message: 'Invalid conversation request.' } },

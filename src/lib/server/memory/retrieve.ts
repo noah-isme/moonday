@@ -1,6 +1,13 @@
 import { embeddingService } from '../ai/embeddings';
-import { markMemoriesReferenced, searchMemories } from '../db/queries/memories';
+import {
+	getMemoriesByUserId,
+	markMemoriesReferenced,
+	searchMemories
+} from '../db/queries/memories';
 import { rankAndFilterMemories } from './rank';
+import { rankLexically } from '../ai/lexical';
+import { promiseWithTimeout } from '../ai/timeout';
+import { logError, logWarn } from '../logging';
 
 export type RetrievedMemory = {
 	id: string;
@@ -9,14 +16,22 @@ export type RetrievedMemory = {
 	type: string;
 };
 
+/** A cold local embedding model must not block an otherwise usable chat turn. */
+export const DEFAULT_SEMANTIC_RETRIEVAL_TIMEOUT_MS = 1_000;
+
 export async function retrieveRelevantMemories(
 	userId: string,
 	queryText: string,
 	limit = 3,
 	similarityThreshold = 0.5
 ): Promise<RetrievedMemory[]> {
+	let semanticFailure: unknown;
 	try {
-		const queryEmbedding = await embeddingService.getEmbedding(queryText);
+		const queryEmbedding = await promiseWithTimeout(
+			embeddingService.getEmbedding(queryText),
+			DEFAULT_SEMANTIC_RETRIEVAL_TIMEOUT_MS,
+			'Semantic memory retrieval timed out.'
+		);
 		const rawMemories = await searchMemories(userId, queryEmbedding, 20);
 		const ranked = rankAndFilterMemories(rawMemories, {
 			limit,
@@ -28,9 +43,32 @@ export async function retrieveRelevantMemories(
 			.slice(0, limit)
 			.map(({ id, title, content, type }) => ({ id, title, content, type }));
 		await markMemoriesReferenced(selected.map((memory) => memory.id));
-		return selected;
+		if (selected.length > 0) return selected;
 	} catch (error) {
-		console.error('Failed to retrieve memories:', error);
+		semanticFailure = error;
+		logWarn('memory.semantic_retrieval_unavailable', { operation: 'retrieve' });
+	}
+
+	// Metadata-only memories remain useful when local embedding inference or
+	// pgvector is unavailable. Lexical ranking is deterministic and never
+	// bypasses the sensitive-memory exclusion used by semantic ranking.
+	try {
+		const candidates = await getMemoriesByUserId(userId);
+		const ranked = rankLexically(
+			queryText,
+			candidates.filter((memory) => !memory.isSensitive),
+			Math.max(limit, 20)
+		).filter((memory) => memory.lexicalScore >= similarityThreshold);
+		const selected = ranked
+			.slice(0, limit)
+			.map(({ id, title, content, type }) => ({ id, title, content, type }));
+		await markMemoriesReferenced(selected.map((memory) => memory.id));
+		return selected;
+	} catch (fallbackError) {
+		logError('memory.retrieval_failed', fallbackError, {
+			operation: 'retrieve',
+			code: semanticFailure ? 'semantic_and_lexical_failed' : 'lexical_failed'
+		});
 		return [];
 	}
 }

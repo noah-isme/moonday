@@ -2,9 +2,10 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import * as schema from './schema';
-import { env } from '$env/dynamic/private';
+import { getRuntimeEnvironment } from '../config/runtime';
+import { safeErrorMessage } from '../security/redaction';
 
-const connectionString = env.DATABASE_URL || process.env.DATABASE_URL;
+const connectionString = getRuntimeEnvironment().DATABASE_URL;
 
 if (!connectionString) {
 	throw new Error('DATABASE_URL environment variable is not set');
@@ -12,7 +13,7 @@ if (!connectionString) {
 
 // The terminal client keeps stdout clean for conversational output; migration
 // notices stay visible for the web app and scripts.
-const quiet = !!process.env.MOONDAY_CLI;
+const quiet = getRuntimeEnvironment().MOONDAY_CLI === '1';
 
 export const client = postgres(connectionString, {
 	...(quiet ? { onnotice: () => {} } : {})
@@ -26,6 +27,6 @@ if (typeof window === 'undefined') {
 		await migrate(db, { migrationsFolder: 'src/lib/server/db/migrations' });
 		if (!quiet) console.log('Database migrations verified/completed successfully.');
 	} catch (err) {
-		console.error('Failed to run database migrations:', err);
+		console.error(`Failed to run database migrations: ${safeErrorMessage(err)}`);
 	}
 }

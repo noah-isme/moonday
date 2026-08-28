@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db } from '$lib/server/db';
 import { conversations, messages, users } from '$lib/server/db/schema';
 import { refreshConversationSummary } from '$lib/server/conversations/summary';
+import { logError } from '$lib/server/logging';
 
 const paramsSchema = z.object({ id: z.string().uuid() });
 
@@ -50,7 +51,10 @@ export const POST: RequestHandler = async ({ params }) => {
 				{ error: { code: 'VALIDATION_ERROR', message: 'Invalid conversation.' } },
 				{ status: 400 }
 			);
-		console.error('Failed to create conversation artifacts:', error);
+		logError('conversation.artifacts_failed', error, {
+			route: '/api/conversations/:id/artifacts',
+			operation: 'create'
+		});
 		return json(
 			{
 				error: {

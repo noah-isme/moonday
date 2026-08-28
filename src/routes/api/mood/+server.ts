@@ -4,6 +4,7 @@ import { db } from '$lib/server/db';
 import { users, moodLogs } from '$lib/server/db/schema';
 import { getMoodLogsByUserId, deleteMoodLog } from '$lib/server/db/queries/mood';
 import { z } from 'zod';
+import { logError } from '$lib/server/logging';
 
 interface ZodIssueLike {
 	path: Array<string | number>;
@@ -85,7 +86,7 @@ export const GET: RequestHandler = async () => {
 		const logs = await getMoodLogsByUserId(user.id);
 		return json(logs);
 	} catch (error: unknown) {
-		console.error('Error in GET /api/mood:', error);
+		logError('mood.route_failed', error, { route: '/api/mood', operation: 'list' });
 		let status = 500;
 		let code = 'INTERNAL_SERVER_ERROR';
 		let message = 'An unexpected error occurred';
@@ -174,7 +175,7 @@ export const POST: RequestHandler = async ({ request }) => {
 
 		return json(createdLog, { status: 201 });
 	} catch (error: unknown) {
-		console.error('Error in POST /api/mood:', error);
+		logError('mood.route_failed', error, { route: '/api/mood', operation: 'create' });
 		let status = 500;
 		let code = 'INTERNAL_SERVER_ERROR';
 		let message = 'An unexpected error occurred';
@@ -249,7 +250,7 @@ export const DELETE: RequestHandler = async ({ request }) => {
 
 		return json({ success: true, deleted });
 	} catch (error: unknown) {
-		console.error('Error in DELETE /api/mood:', error);
+		logError('mood.route_failed', error, { route: '/api/mood', operation: 'delete' });
 		let status = 500;
 		let code = 'INTERNAL_SERVER_ERROR';
 		let message = 'An unexpected error occurred';

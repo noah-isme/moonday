@@ -1,3 +1,5 @@
+import type { ExecutionContext } from '../capabilities';
+
 export type AIProviderName = 'deepseek' | 'claude' | 'groq' | 'kiwi';
 
 export type ChatMessage = {
@@ -24,6 +26,10 @@ export type GenerateChatOptions = {
 	maxTokens?: number;
 	stream?: boolean;
 	enableWebSearch?: boolean;
+	/** Application-owned capability policy; absent means deny-by-default chat. */
+	executionContext?: ExecutionContext;
+	/** Aborts in-flight provider HTTP requests when the client disconnects. */
+	signal?: AbortSignal;
 };
 
 export type GenerateChatResult = {
