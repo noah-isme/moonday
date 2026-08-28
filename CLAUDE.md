@@ -75,10 +75,12 @@ differs from the routing table, depending on which keys are set.
 
 Drizzle over `postgres`, wired up in `src/lib/server/db/client.ts`.
 
-**`client.ts` runs `migrate()` at import time** whenever it loads server-side. Importing anything that
-reaches the db therefore attempts a connection and a migration on boot; when Postgres is unreachable
-this surfaces as a logged `Failed to run database migrations` followed by request-time errors rather
-than a clean startup failure.
+`client.ts` only creates the Drizzle/Postgres client. Runtime application startup
+does not apply schema migrations implicitly; use the explicit
+`bun run db:migrate` command locally or `bun run db:migrate:runtime` during the
+reviewed staging deployment. This keeps migration failures visible at the
+deployment boundary and prevents every server import from attempting a schema
+change.
 
 Tables in `schema.ts`: `users`, `user_profiles`, `character_profiles`, `conversations`, `messages`,
 `mood_logs`, `memories`, `memory_embeddings`, `daily_reflections`, `ai_provider_logs`.

@@ -1,0 +1,185 @@
+name: Deploy staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA reachable from main
+        required: true
+        type: string
+      database_backup_reference:
+        description: Required operator reference when this SHA changes database migrations
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: moonday-staging-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: moonday
+          POSTGRES_PASSWORD: moonday
+          POSTGRES_DB: moonday
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U moonday -d moonday"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      DATABASE_URL: postgres://moonday:moonday@127.0.0.1:5432/moonday
+      APP_ENV: test
+      ENCRYPTION_KEY: ci-only-test-encryption-key
+
+    steps:
+      - name: Check out requested release
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+
+      - name: Verify full SHA is reachable from main
+        env:
+          TARGET_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$TARGET_SHA" origin/main
+
+      - name: Check whether migrations changed
+        id: migration_gate
+        env:
+          TARGET_SHA: ${{ inputs.sha }}
+          BACKUP_REFERENCE: ${{ inputs.database_backup_reference }}
+        run: |
+          set -euo pipefail
+          parent="$(git rev-parse "$TARGET_SHA^")"
+          set +e
+          git diff --quiet "$parent" "$TARGET_SHA" -- src/lib/server/db/migrations
+          diff_status=$?
+          set -e
+          case "$diff_status" in
+            0) changed=false ;;
+            1) changed=true ;;
+            *) echo 'Unable to inspect migration changes.' >&2; exit "$diff_status" ;;
+          esac
+          printf 'migrations_changed=%s\n' "$changed" >> "$GITHUB_OUTPUT"
+          if [[ "$changed" == true && -z "$BACKUP_REFERENCE" ]]; then
+            echo 'A database backup reference is required for a migration-changing release.' >&2
+            exit 1
+          fi
+
+      - name: Set up pinned Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.5
+
+      - name: Install frozen dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Type check
+        run: bun run check
+
+      - name: Lint
+        run: bun run lint
+
+      - name: Unit tests
+        run: bun run test
+
+      - name: Build
+        run: bun run build
+
+      - name: Install browser test runtime
+        run: bun run test:e2e:install
+
+      - name: End-to-end tests
+        run: bun run test:e2e
+
+      - name: Package release
+        env:
+          TARGET_SHA: ${{ inputs.sha }}
+          MIGRATIONS_CHANGED: ${{ steps.migration_gate.outputs.migrations_changed }}
+        run: |
+          set -euo pipefail
+          release_dir="$RUNNER_TEMP/moonday-staging-release"
+          archive="$RUNNER_TEMP/moonday-staging-$TARGET_SHA.tar.gz"
+          rm -rf -- "$release_dir"
+          mkdir -p "$release_dir/release-metadata"
+          git archive "$TARGET_SHA" | tar -x -C "$release_dir"
+          cp -a build "$release_dir/build"
+          printf '%s\n' "$TARGET_SHA" > "$release_dir/release-metadata/commit-sha"
+          printf '%s\n' "$MIGRATIONS_CHANGED" > "$release_dir/release-metadata/migrations-changed"
+          tar --create --gzip --file "$archive" --directory "$release_dir" .
+          (cd "$(dirname "$archive")" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
+
+      - name: Connect to the private tailnet
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:moonday-deploy
+          ping: ${{ secrets.STAGING_DEPLOY_HOST }}
+
+      - name: Configure pinned-host-key SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          ssh_dir="$RUNNER_TEMP/moonday-ssh"
+          install -d -m 700 "$ssh_dir"
+          test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS"
+          umask 077
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
+
+      - name: Upload and deploy release
+        env:
+          TARGET_SHA: ${{ inputs.sha }}
+          BACKUP_REFERENCE: ${{ inputs.database_backup_reference }}
+          DEPLOY_HOST: ${{ secrets.STAGING_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STAGING_DEPLOY_USER }}
+          SSH_DIR: ${{ runner.temp }}/moonday-ssh
+          ARCHIVE: ${{ runner.temp }}/moonday-staging-${{ inputs.sha }}.tar.gz
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BACKUP_REFERENCE" == '' || "$BACKUP_REFERENCE" =~ ^[A-Za-z0-9._:/+=@-]{1,200}$ ]]
+          remote_archive="/var/lib/moonday-deploy/incoming/moonday-staging-$TARGET_SHA.tar.gz"
+          remote_checksum="$remote_archive.sha256"
+          scp -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_DIR/known_hosts" \
+            -i "$SSH_DIR/id_ed25519" "$ARCHIVE" "$DEPLOY_USER@$DEPLOY_HOST:$remote_archive"
+          scp -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_DIR/known_hosts" \
+            -i "$SSH_DIR/id_ed25519" "$ARCHIVE.sha256" "$DEPLOY_USER@$DEPLOY_HOST:$remote_checksum"
+          printf -v deploy_command 'sudo -n /usr/local/sbin/moonday-staging-deploy %q %q %q' \
+            "$remote_archive" "$TARGET_SHA" "$BACKUP_REFERENCE"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_DIR/known_hosts" \
+            -i "$SSH_DIR/id_ed25519" "$DEPLOY_USER@$DEPLOY_HOST" "$deploy_command"
+
+      - name: Verify private staging health and release identity
+        env:
+          TARGET_SHA: ${{ inputs.sha }}
+          STAGING_ORIGIN: ${{ secrets.STAGING_ORIGIN }}
+        run: |
+          set -euo pipefail
+          [[ "$STAGING_ORIGIN" == https://* ]]
+          live_body="$(curl --fail --silent --show-error --max-time 10 "$STAGING_ORIGIN/api/health/live")"
+          ready_body="$(curl --fail --silent --show-error --max-time 10 "$STAGING_ORIGIN/api/health/ready")"
+          [[ "$live_body" == *'"status":"ok"'* ]]
+          [[ "$live_body" == *"\"release\":\"$TARGET_SHA\""* ]]
+          [[ "$ready_body" == *'"status":"ready"'* ]]

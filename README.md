@@ -88,6 +88,8 @@ fallback; `bun run db:backfill-embeddings` can populate missing vectors later.
 
 For Docker, pgvector, database reset, and `psql` instructions, see [Local PostgreSQL with Docker](docs/local-postgres.md).
 
+For a private Ubuntu staging VPS, use the [VPS staging deployment runbook](docs/deployment/vps-staging.md). It uses a loopback-bound Bun service behind Tailscale Serve, a fresh managed PostgreSQL database, and a manual full-SHA deployment workflow. It is not a public deployment: the current single-local-user data model still requires authentication and tenant isolation before internet exposure.
+
 Useful checks:
 
 ```sh
@@ -107,6 +109,7 @@ For planned work, see the [product backlog](docs/product-backlog.md) and the [Th
 - [PRD](PRD.md) — why MOONDAY exists, its users, requirements, success criteria, and non-goals.
 - [Architecture](ARCHITECTURE.md) — the implemented system, boundaries, data flow, and operational shape.
 - [Architecture decisions](docs/adr/README.md) — durable technical and privacy constraints.
+- [VPS staging runbook](docs/deployment/vps-staging.md) — private deployment, secrets, migration gates, smoke tests, and rollback.
 - [Design](DESIGN.md) — interface behavior, visual language, content, motion, and accessibility.
 - [Agent instructions](AGENTS.md) — how coding agents should work in this repository.
 - [Roadmap](ROADMAP.md) — forward-looking product and engineering priorities.

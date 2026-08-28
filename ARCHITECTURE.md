@@ -77,7 +77,9 @@ Conversation engine + capability policy → AI router → PostgreSQL + pgvector
 
 ### External dependencies
 
-- PostgreSQL with the pgvector extension is the durable store.
+- PostgreSQL with the pgvector extension is the durable store. Local development
+  uses the Docker Compose service; staging uses a fresh managed PostgreSQL
+  database with TLS and operator-controlled backups.
 - DeepSeek, Anthropic Claude, Groq, and Kiwi are available through one AI interface; configured availability determines fallback.
 - Hugging Face Transformers `Xenova/all-MiniLM-L6-v2` runs the current
   embedding path locally. If local inference is unavailable, metadata-only
@@ -158,13 +160,53 @@ Foreign keys use cascade or set-null behavior according to ownership. Conversati
 
 ## Deployment shape
 
-The current supported shape is a private SvelteKit process plus PostgreSQL. Bun is the development package manager and runtime, while application code remains reasonably Node-compatible. Optional PostgreSQL, SearXNG, and Kokoro services are defined in Docker Compose files.
+The supported deployment shapes are local development and private staging. Bun
+1.3.5 is the pinned package-manager/runtime target; application code remains
+reasonably Node-compatible, but the staging service is deliberately run with
+Bun under systemd. Optional PostgreSQL, SearXNG, and Kokoro services are
+defined in Docker Compose files for local use.
 
-The supported web process uses `@sveltejs/adapter-node`. `bun run start` wraps
-the generated server with `server.mjs`, which defaults `HOST` to `127.0.0.1`
-and `PORT` to `3000`; `src/hooks.server.ts` also rejects non-loopback requests.
-This is intentionally a local-only deployment shape; authentication and tenant
-isolation are still required before any public bind.
+The web process uses `@sveltejs/adapter-node`. `bun run start` loads the
+generated server through `server.mjs`, which defaults `HOST` to `127.0.0.1`
+and `PORT` to `3000`; `src/hooks.server.ts` also rejects non-loopback
+requests. In staging, Tailscale Serve is the private ingress to that
+loopback-bound process. Funnel, public reverse proxies, and public application
+ports are not part of the supported shape.
+
+```text
+tailnet client
+      |
+      v
+Tailscale Serve (private; no Funnel)
+      |
+      v
+127.0.0.1:3000  -- systemd / Bun 1.3.5 --  managed PostgreSQL + pgvector
+```
+
+Staging uses a fresh database and separate runtime and migration credentials.
+The runtime account serves application queries; the migration account is used
+only by the explicit deployment migration step. Database TLS, backups, and a
+recorded backup reference are deployment prerequisites.
+
+The health contract is intentionally small:
+
+- `GET /api/health/live` returns `200` when the process is serving. It does not
+  contact PostgreSQL or an AI provider.
+- `GET /api/health/ready` returns `200` only after a bounded database check;
+  configuration or database failures return a generic `503` without provider
+  details or secrets.
+
+Staging releases are selected by a manual GitHub Actions workflow using a full
+commit SHA that is reachable from `main`. The protected `staging` environment
+may hold deployment metadata and SSH/Tailscale access material, but provider
+keys, database URLs, encryption keys, and other application secrets remain on
+the VPS. Releases are switched through an atomic `current` symlink, retain
+the previous three versions, and can be rolled back without down migrations.
+
+See the [private VPS staging runbook](docs/deployment/vps-staging.md) and
+[ADR 0007](docs/adr/0007-private-vps-staging.md) for the operator contract.
+This remains a private staging shape: the single-local-user model is not safe
+for public exposure without authentication and tenant isolation.
 
 ## Architectural constraints
 

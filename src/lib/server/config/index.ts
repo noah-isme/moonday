@@ -18,6 +18,18 @@ export { getRuntimeEnvironment } from './runtime';
 export * from './constants';
 export * from './catalog';
 export type * from './types';
+export {
+	inspectStagingConfiguration,
+	STAGING_LOOPBACK_HOST,
+	STAGING_PORT,
+	StagingConfigurationError,
+	validateStagingConfiguration
+} from './deployment';
+export type {
+	StagingConfigurationIssue,
+	StagingConfigurationIssueCode,
+	StagingConfigurationOptions
+} from './deployment';
 
 export type ConfigErrorCode = 'INVALID_DEFAULT_PROVIDER' | 'INVALID_MODEL';
 

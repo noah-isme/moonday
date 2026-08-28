@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+umask 077
+
+readonly RELEASE_ROOT='/opt/moonday/releases'
+readonly INCOMING_ROOT='/var/lib/moonday-deploy/incoming'
+readonly CURRENT_LINK='/opt/moonday/current'
+readonly RELEASE_ENV='/etc/moonday/staging-release.env'
+readonly RUNTIME_ENV='/etc/moonday/staging.env'
+readonly MIGRATION_ENV='/etc/moonday/migration.env'
+readonly LOCK_FILE='/run/lock/moonday-staging.lock'
+readonly SERVICE='moonday-staging'
+readonly BUN='/usr/local/bin/bun'
+readonly CURL='/usr/bin/curl'
+
+die() {
+	printf 'staging deployment failed: %s\n' "$1" >&2
+	exit 1
+}
+
+[[ "$#" -ge 2 && "$#" -le 3 ]] || die 'usage: deploy ARCHIVE_PATH RELEASE_SHA [BACKUP_REFERENCE]'
+exec 9>"$LOCK_FILE" || die 'could not open the staging deployment lock'
+/usr/bin/flock -n 9 || die 'another staging deployment or rollback is already running'
+
+require_sha() {
+	[[ "$1" =~ ^[0-9a-f]{40}$ ]] || die 'the release SHA must be 40 lowercase hexadecimal characters'
+}
+
+safe_release_name() {
+	[[ "$1" =~ ^[0-9a-f]{40}$ ]] || die 'unsafe release path'
+}
+
+safe_current_target() {
+	local target=''
+	if [[ -L "$CURRENT_LINK" ]]; then
+		target="$(readlink -e -- "$CURRENT_LINK" || true)"
+	fi
+	if [[ -n "$target" && "$target" != "$RELEASE_ROOT/"* ]]; then
+		die 'current symlink points outside the release root'
+	fi
+	printf '%s' "$target"
+}
+
+write_release_environment() {
+	local sha="$1"
+	local temporary="/etc/moonday/.staging-release.env.$$"
+	printf 'MOONDAY_RELEASE_SHA=%s\n' "$sha" > "$temporary"
+	chown root:moonday "$temporary"
+	chmod 0640 "$temporary"
+	mv -Tf -- "$temporary" "$RELEASE_ENV"
+}
+
+wait_for_ready() {
+	local attempt
+	for attempt in $(seq 1 30); do
+		if "$CURL" --fail --silent --show-error --max-time 2 \
+			http://127.0.0.1:3000/api/health/ready >/dev/null 2>&1; then
+			return 0
+		fi
+		sleep 1
+	done
+	return 1
+}
+
+validate_archive_members() {
+	local member
+	while IFS= read -r member; do
+		case "$member" in
+			/*|..|../*|*/../*|*/..)
+				die 'release archive contains an unsafe path'
+				;;
+		esac
+	done < <(tar -tzf "$1")
+}
+
+prune_old_releases() {
+	local current_sha=''
+	local current_target
+	local path
+	local sha
+	local index=0
+	local -a releases=()
+
+	current_target="$(safe_current_target)"
+	if [[ -n "$current_target" ]]; then
+		current_sha="${current_target##*/}"
+		safe_release_name "$current_sha"
+	fi
+
+	while IFS= read -r path; do
+		sha="${path##*/}"
+		if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+			releases+=("$sha")
+		fi
+	done < <(find "$RELEASE_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' | sort -nr)
+
+	for sha in "${releases[@]}"; do
+		if (( index >= 4 )) && [[ "$sha" != "$current_sha" ]]; then
+			rm -rf -- "$RELEASE_ROOT/$sha"
+		fi
+		index=$((index + 1))
+	done
+}
+
+restore_previous_release() {
+	if [[ -n "$previous_sha" && -d "$RELEASE_ROOT/$previous_sha" ]]; then
+		local rollback_link="${CURRENT_LINK}.rollback.$$"
+		ln -s -- "$RELEASE_ROOT/$previous_sha" "$rollback_link"
+		mv -Tf -- "$rollback_link" "$CURRENT_LINK"
+		write_release_environment "$previous_sha"
+		systemctl restart "$SERVICE" || true
+	else
+		rm -f -- "$CURRENT_LINK" "$RELEASE_ENV"
+	fi
+}
+
+archive_path="${1:-}"
+release_sha="${2:-}"
+backup_reference="${3:-}"
+
+require_sha "$release_sha"
+if [[ -n "$backup_reference" && ! "$backup_reference" =~ ^[A-Za-z0-9._:/+=@-]{1,200}$ ]]; then
+	die 'backup reference contains unsupported characters'
+fi
+[[ "$archive_path" == "$INCOMING_ROOT/moonday-staging-$release_sha.tar.gz" ]] || die 'archive path is not an approved incoming release path'
+[[ -f "$archive_path" && ! -L "$archive_path" ]] || die 'release archive is missing or is a symlink'
+
+archive_real_path="$(realpath -e -- "$archive_path")"
+[[ "$archive_real_path" == "$INCOMING_ROOT/"* ]] || die 'archive resolves outside the incoming directory'
+checksum_path="$archive_real_path.sha256"
+[[ -f "$checksum_path" && ! -L "$checksum_path" ]] || die 'release checksum is missing or is a symlink'
+
+(
+	cd "$(dirname "$archive_real_path")"
+	sha256sum --check "$(basename "$checksum_path")" >/dev/null
+) || die 'release checksum verification failed'
+
+[[ -x "$BUN" ]] || die 'pinned Bun binary is missing'
+[[ "$($BUN --version)" == '1.3.5' ]] || die 'host Bun version is not 1.3.5'
+[[ -r "$RUNTIME_ENV" ]] || die 'runtime environment file is missing'
+[[ -r "$MIGRATION_ENV" ]] || die 'migration environment file is missing'
+[[ -d "$RELEASE_ROOT" ]] || die 'release root is missing'
+chown root:moonday "$RELEASE_ROOT"
+chmod 0750 "$RELEASE_ROOT"
+
+validate_archive_members "$archive_real_path"
+
+temporary_root="$RELEASE_ROOT/.incoming-$release_sha"
+release_root="$RELEASE_ROOT/$release_sha"
+safe_release_name "$release_sha"
+[[ ! -e "$release_root" ]] || die 'release SHA already exists; use a new immutable release'
+rm -rf -- "$temporary_root"
+install -d -o moonday -g moonday -m 0750 "$temporary_root"
+# Keep archive extraction unprivileged. The wrapper still validates the
+# checksum and member names as root, but an uploaded archive must never be
+# allowed to make tar write arbitrary paths with root authority.
+archive_copy="$temporary_root/.release.tar.gz"
+install -o moonday -g moonday -m 0600 "$archive_real_path" "$archive_copy"
+runuser -u moonday -- tar --extract --gzip --file "$archive_copy" --directory "$temporary_root" \
+	--no-same-owner --no-same-permissions
+rm -f -- "$archive_copy"
+
+[[ -f "$temporary_root/release-metadata/commit-sha" ]] || die 'release metadata is missing the commit SHA'
+[[ "$(<"$temporary_root/release-metadata/commit-sha")" == "$release_sha" ]] || die 'release metadata SHA does not match the requested SHA'
+[[ -f "$temporary_root/release-metadata/migrations-changed" ]] || die 'release migration metadata is missing'
+migrations_changed="$(<"$temporary_root/release-metadata/migrations-changed")"
+case "$migrations_changed" in
+	true)
+		[[ -n "$backup_reference" ]] || die 'a database backup reference is required when migrations changed'
+		;;
+	false) ;;
+	*) die 'release migration metadata must be true or false' ;;
+esac
+
+for required_file in package.json bun.lock server.mjs build/index.js src/lib/server/db/migrate.ts; do
+	[[ -e "$temporary_root/$required_file" ]] || die "release is missing $required_file"
+done
+[[ -d "$temporary_root/src/lib/server/db/migrations" ]] || die 'release is missing checked-in migrations'
+
+chown -R moonday:moonday "$temporary_root"
+install -d -o moonday -g moonday -m 0750 /var/lib/moonday /var/cache/moonday/bun /var/cache/moonday/transformers
+
+(
+	cd "$temporary_root"
+	runuser -u moonday -- env HOME=/var/lib/moonday BUN_INSTALL_CACHE_DIR=/var/cache/moonday/bun \
+		"$BUN" install --frozen-lockfile --production --ignore-scripts
+)
+
+# Both validators read only safe issue codes. The migration environment is
+# sourced here, in root, and inherited only by the short-lived child command.
+(
+	set -a
+	# shellcheck disable=SC1091
+	. "$RUNTIME_ENV"
+	# shellcheck disable=SC1091
+	. "$MIGRATION_ENV"
+	set +a
+	export MOONDAY_RELEASE_SHA="$release_sha"
+	cd "$temporary_root"
+	runuser -u moonday --preserve-environment -- env HOME=/var/lib/moonday "$BUN" run config:validate:staging
+)
+
+(
+	set -a
+	# shellcheck disable=SC1091
+	. "$MIGRATION_ENV"
+	set +a
+	cd "$temporary_root"
+	runuser -u moonday --preserve-environment -- env HOME=/var/lib/moonday NODE_ENV=production APP_ENV=staging \
+		"$BUN" run db:migrate:runtime
+)
+
+mv -- "$temporary_root" "$release_root"
+chown -R root:moonday "$release_root"
+chmod 0750 "$release_root"
+
+previous_target="$(safe_current_target)"
+previous_sha=''
+if [[ -n "$previous_target" ]]; then
+	previous_sha="${previous_target##*/}"
+	safe_release_name "$previous_sha"
+fi
+
+next_link="${CURRENT_LINK}.next.$$"
+ln -s -- "$release_root" "$next_link"
+mv -Tf -- "$next_link" "$CURRENT_LINK"
+write_release_environment "$release_sha"
+if ! systemctl restart "$SERVICE"; then
+	printf 'new release could not restart; restoring the previous application release\n' >&2
+	restore_previous_release
+	die 'service restart failed after deployment'
+fi
+
+if ! wait_for_ready; then
+	printf 'new release did not become ready; restoring the previous application release\n' >&2
+	restore_previous_release
+	die 'readiness check failed after deployment'
+fi
+
+rm -f -- "$archive_real_path" "$checksum_path"
+prune_old_releases
+printf 'staging release %s is ready\n' "$release_sha"

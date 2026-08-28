@@ -48,6 +48,9 @@ async function readPipedStdinDetailed(
 	limit = MAX_CONTEXT_BYTES
 ): Promise<DetailedContextChunk | null> {
 	if (stream.isTTY) return null;
+	if (limit <= 0) {
+		return { text: '', truncated: true, bytesRead: 0, suppliedBytes: undefined };
+	}
 
 	const parts: Uint8Array[] = [];
 	let received = 0;
@@ -115,7 +118,9 @@ async function readFileContextDetailed(
 
 	const handle = await open(resolved, 'r');
 	try {
-		const buffer = Buffer.alloc(Math.min(limit + 1, info.size));
+		// `stat` already tells us whether the file exceeds the cap. Do not read an
+		// extra byte: callers may apply a combined cap across many explicit files.
+		const buffer = Buffer.alloc(Math.min(limit, info.size));
 		const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
 		const content = buffer.subarray(0, bytesRead);
 
@@ -166,10 +171,17 @@ export async function gatherExplicitContext(options: {
 	budget?: ContextBudgetOptions;
 }): Promise<ExplicitContext> {
 	const sources: TransientContextSource[] = [];
+	// Bound collection as well as final prompt size. Without this running
+	// `--file` repeatedly could read 100 KiB per flag before the combined budget
+	// had a chance to truncate the assembled context.
+	let remainingBytes = Math.max(
+		0,
+		Math.min(MAX_CONTEXT_BYTES, options.budget?.maxBytes ?? MAX_CONTEXT_BYTES)
+	);
 
 	if (options.files?.length) {
 		for (const file of options.files) {
-			const result = await readFileContextDetailed(file);
+			const result = await readFileContextDetailed(file, remainingBytes);
 			sources.push({
 				kind: 'file',
 				name: path.basename(file),
@@ -177,11 +189,12 @@ export async function gatherExplicitContext(options: {
 				suppliedBytes: result.suppliedBytes,
 				truncated: result.truncated
 			});
+			remainingBytes = Math.max(0, remainingBytes - result.bytesRead);
 		}
 	}
 
 	if (options.stdin) {
-		const piped = await readPipedStdinDetailed(options.stdin);
+		const piped = await readPipedStdinDetailed(options.stdin, remainingBytes);
 		if (piped && piped.text.trim()) {
 			sources.push({
 				kind: 'stdin',

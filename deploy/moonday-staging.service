@@ -1,0 +1,44 @@
+[Unit]
+Description=MOONDAY private staging web service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=moonday
+Group=moonday
+WorkingDirectory=/opt/moonday/current
+EnvironmentFile=/etc/moonday/staging.env
+EnvironmentFile=-/etc/moonday/staging-release.env
+# These deployment invariants are assigned after EnvironmentFile is loaded so
+# a mutable application env file cannot change the bind or runtime mode.
+ExecStart=/usr/bin/env HOST=127.0.0.1 PORT=3000 NODE_ENV=production APP_ENV=staging HOME=/var/lib/moonday MOONDAY_TRANSFORMERS_CACHE=/var/cache/moonday/transformers /usr/local/bin/bun server.mjs
+UnsetEnvironment=MIGRATION_DATABASE_URL
+KillSignal=SIGTERM
+TimeoutStopSec=45
+Restart=on-failure
+RestartSec=5s
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+UMask=0077
+
+# The app is a loopback service behind Tailscale Serve. It has no reason to
+# receive connections from public interfaces or access host devices. Release
+# files are root-owned and the strict systemd filesystem view is read-only.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/moonday /var/cache/moonday
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,10 @@
 
 MOONDAY uses PostgreSQL with the pgvector extension for its memory schema. The local Docker setup runs it at `localhost:5433`, so it does not conflict with a PostgreSQL instance that may already use port `5432`.
 
+This document is for local development only. Private VPS staging uses a fresh
+managed PostgreSQL database, TLS, separate runtime/migration credentials, and
+operator-managed backups; see the [VPS staging deployment runbook](deployment/vps-staging.md).
+
 ## Start the database
 
 ```sh

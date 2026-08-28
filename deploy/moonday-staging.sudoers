@@ -1,0 +1,4 @@
+# The wrappers validate every path, SHA, archive member, and migration gate.
+# Do not grant the deploy account general root or systemctl access.
+Cmnd_Alias MOONDAY_STAGING_RELEASE = /usr/local/sbin/moonday-staging-deploy *, /usr/local/sbin/moonday-staging-rollback
+moonday-deploy ALL=(root) NOPASSWD: MOONDAY_STAGING_RELEASE

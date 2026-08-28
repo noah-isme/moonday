@@ -125,6 +125,26 @@ describe('gatherExplicitContext', () => {
 		expect(context.notes.some((note) => note.includes('truncated'))).toBe(true);
 	});
 
+	it('enforces the combined byte cap while collecting multiple files', async () => {
+		dir = await mkdtemp(path.join(tmpdir(), 'moonday-cli-'));
+		const first = path.join(dir, 'first.log');
+		const second = path.join(dir, 'second.log');
+		await writeFile(first, 'a'.repeat(70 * 1024));
+		await writeFile(second, 'b'.repeat(70 * 1024));
+
+		const context = await gatherExplicitContext({ files: [first, second] });
+		const collectedBytes = context.metadata.sources.reduce(
+			(total, source) => total + source.collectedBytes,
+			0
+		);
+
+		expect(collectedBytes).toBeLessThanOrEqual(MAX_CONTEXT_BYTES);
+		expect(context.metadata.sources[0].collectedBytes).toBe(70 * 1024);
+		expect(context.metadata.sources[1].collectedBytes).toBe(MAX_CONTEXT_BYTES - 70 * 1024);
+		expect(context.metadata.truncated).toBe(true);
+		await rm(dir, { recursive: true });
+	});
+
 	it('propagates file errors as CliError', async () => {
 		await expect(gatherExplicitContext({ files: ['/missing/file.txt'] })).rejects.toThrow(CliError);
 	});

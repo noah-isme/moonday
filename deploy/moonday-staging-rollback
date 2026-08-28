@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+umask 077
+
+readonly RELEASE_ROOT='/opt/moonday/releases'
+readonly CURRENT_LINK='/opt/moonday/current'
+readonly RELEASE_ENV='/etc/moonday/staging-release.env'
+readonly LOCK_FILE='/run/lock/moonday-staging.lock'
+readonly SERVICE='moonday-staging'
+readonly CURL='/usr/bin/curl'
+
+die() {
+	printf 'staging rollback failed: %s\n' "$1" >&2
+	exit 1
+}
+
+[[ "$#" -eq 0 ]] || die 'rollback does not accept arguments'
+exec 9>"$LOCK_FILE" || die 'could not open the staging deployment lock'
+/usr/bin/flock -n 9 || die 'another staging deployment or rollback is already running'
+
+safe_sha() {
+	[[ "$1" =~ ^[0-9a-f]{40}$ ]] || die 'release tree has an unsafe name'
+}
+
+restore_current_release() {
+	local restore_link="${CURRENT_LINK}.restore.$$"
+	local release_env_tmp="/etc/moonday/.staging-release.env.$$"
+	ln -s -- "$RELEASE_ROOT/$current_sha" "$restore_link"
+	mv -Tf -- "$restore_link" "$CURRENT_LINK"
+	printf 'MOONDAY_RELEASE_SHA=%s\n' "$current_sha" > "$release_env_tmp"
+	chown root:moonday "$release_env_tmp"
+	chmod 0640 "$release_env_tmp"
+	mv -Tf -- "$release_env_tmp" "$RELEASE_ENV"
+	systemctl restart "$SERVICE" || true
+}
+
+current_target="$(readlink -e -- "$CURRENT_LINK" 2>/dev/null || true)"
+[[ "$current_target" == "$RELEASE_ROOT/"* ]] || die 'current symlink is not a release'
+current_sha="${current_target##*/}"
+safe_sha "$current_sha"
+
+previous_sha=''
+while IFS= read -r candidate; do
+	if [[ "$candidate" != "$current_sha" && "$candidate" =~ ^[0-9a-f]{40}$ ]]; then
+		previous_sha="$candidate"
+		break
+	fi
+done < <(find "$RELEASE_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' | sort -nr | cut -d' ' -f2-)
+
+[[ -n "$previous_sha" ]] || die 'no previous release is available'
+[[ -d "$RELEASE_ROOT/$previous_sha" ]] || die 'previous release tree is missing'
+
+rollback_link="${CURRENT_LINK}.rollback.$$"
+ln -s -- "$RELEASE_ROOT/$previous_sha" "$rollback_link"
+mv -Tf -- "$rollback_link" "$CURRENT_LINK"
+
+release_env_tmp="/etc/moonday/.staging-release.env.$$"
+printf 'MOONDAY_RELEASE_SHA=%s\n' "$previous_sha" > "$release_env_tmp"
+chown root:moonday "$release_env_tmp"
+chmod 0640 "$release_env_tmp"
+mv -Tf -- "$release_env_tmp" "$RELEASE_ENV"
+
+if ! systemctl restart "$SERVICE"; then
+	restore_current_release
+	die 'rollback service restart failed; original release was restored'
+fi
+for attempt in $(seq 1 30); do
+	if "$CURL" --fail --silent --show-error --max-time 2 \
+		http://127.0.0.1:3000/api/health/ready >/dev/null 2>&1; then
+		printf 'rolled back to staging release %s\n' "$previous_sha"
+		exit 0
+	fi
+	sleep 1
+done
+
+# Restore the known current tree if the rollback itself is not healthy.
+restore_current_release
+die 'rollback release did not become ready; original release was restored'
