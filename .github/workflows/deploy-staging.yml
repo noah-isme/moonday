@@ -41,7 +41,7 @@ jobs:
     env:
       DATABASE_URL: postgres://moonday:moonday@127.0.0.1:5432/moonday
       APP_ENV: test
-      ENCRYPTION_KEY: ci-only-test-encryption-key
+      ENCRYPTION_KEY: 01234567890123456789012345678901
 
     steps:
       - name: Check out requested release
@@ -90,6 +90,9 @@ jobs:
 
       - name: Install frozen dependencies
         run: bun install --frozen-lockfile
+
+      - name: Apply database migrations for the test gate
+        run: bun run db:migrate:runtime
 
       - name: Type check
         run: bun run check
