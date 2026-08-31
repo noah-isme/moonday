@@ -129,14 +129,6 @@ jobs:
           tar --create --gzip --file "$archive" --directory "$release_dir" .
           (cd "$(dirname "$archive")" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
 
-      - name: Connect to the private tailnet
-        uses: tailscale/github-action@v4
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          audience: ${{ secrets.TS_AUDIENCE }}
-          tags: tag:moonday-deploy
-          ping: ${{ secrets.STAGING_DEPLOY_HOST }}
-
       - name: Configure pinned-host-key SSH
         env:
           DEPLOY_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
