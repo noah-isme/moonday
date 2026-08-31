@@ -37,16 +37,14 @@ describe('private staging deployment artifacts', () => {
 		expect(sudoers).toContain('/usr/local/sbin/moonday-staging-deploy *');
 	});
 
-	it('requires a manual SHA, protected environment, and private tailnet action', () => {
+	it('requires a manual SHA, protected environment, and pinned SSH config', () => {
 		const workflow = repositoryFile('.github/workflows/deploy-staging.yml');
 
 		expect(workflow).toContain('workflow_dispatch:');
 		expect(workflow).toContain('database_backup_reference:');
 		expect(workflow).toContain('environment: staging');
-		expect(workflow).toContain('id-token: write');
-		expect(workflow).toContain('tailscale/github-action@v4');
+		expect(workflow).toContain('Configure pinned-host-key SSH');
 		expect(workflow).toContain('bun-version: 1.3.5');
 		expect(workflow).toContain('\'"status":"ok"\'');
-		expect(workflow).not.toContain('tailscale funnel');
 	});
 });
