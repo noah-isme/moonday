@@ -213,6 +213,7 @@ install -d -o moonday -g moonday -m 0750 /var/lib/moonday /var/cache/moonday/bun
 
 mv -- "$temporary_root" "$release_root"
 chown -R root:moonday "$release_root"
+chmod -R u=rwX,g=rX,o= "$release_root"
 chmod 0750 "$release_root"
 
 previous_target="$(safe_current_target)"
