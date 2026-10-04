@@ -4,7 +4,8 @@
 	import { buildTrendSeries, type TrendRange } from '$lib/journal/trends';
 	import { onMount } from 'svelte';
 	import { Lightbulb } from 'lucide-svelte';
-	import { emotionHex } from '$lib/emotion/palette';
+	import { emotionHex, emotionDisplay, isEmotionLabel } from '$lib/emotion/palette';
+	import AvatarMoonStatic from '$lib/components/AvatarMoonStatic.svelte';
 
 	const POSITIVE_HEX = emotionHex('happy');
 	const NEUTRAL_HEX = emotionHex('neutral');
@@ -162,6 +163,17 @@
 			};
 		});
 	});
+
+	// One still moon per logged bucket (max 31), tinted by the bucket's dominant feeling.
+	let moonPoints = $derived(
+		chartPoints
+			.filter((pt) => pt.count > 0)
+			.slice(-31)
+			.map((pt) => {
+				const label = isEmotionLabel(pt.label) ? pt.label : 'neutral';
+				return { ...pt, emotion: label, display: emotionDisplay(label), hex: emotionHex(label) };
+			})
+	);
 
 	function formatScore(score: number) {
 		const rounded = Number.isInteger(score) ? String(score) : score.toFixed(1);
@@ -332,7 +344,7 @@
 						y1={height / 2}
 						x2={width - padding}
 						y2={height / 2}
-						stroke="#334155"
+						style="stroke: var(--color-border-subtle, var(--color-slate-gray))"
 						stroke-width="1"
 						stroke-dasharray="3,3"
 					/>
@@ -341,7 +353,7 @@
 						y1={padding}
 						x2={width - padding}
 						y2={padding}
-						stroke="#1e293b"
+						style="stroke: var(--color-border-subtle, var(--color-slate-gray))"
 						stroke-width="1"
 					/>
 					<line
@@ -349,7 +361,7 @@
 						y1={height - padding}
 						x2={width - padding}
 						y2={height - padding}
-						stroke="#1e293b"
+						style="stroke: var(--color-border-subtle, var(--color-slate-gray))"
 						stroke-width="1"
 					/>
 
@@ -395,7 +407,7 @@
 								cx={pt.x}
 								cy={pt.y}
 								r="8"
-								fill={NEUTRAL_HEX}
+								style="fill: var(--color-cyan-glow)"
 								fill-opacity="0.2"
 								class="scale-0 group-hover/point:scale-100 transition-transform duration-200 origin-center"
 							/>
@@ -405,7 +417,7 @@
 								cy={pt.y}
 								r="4"
 								fill={pt.score >= 0 ? POSITIVE_HEX : NEGATIVE_HEX}
-								stroke="#0a0e17"
+								style="stroke: var(--color-deep-navy)"
 								stroke-width="1.5"
 							/>
 
@@ -415,7 +427,7 @@
 								y={pt.y - 10}
 								text-anchor="middle"
 								font-size="8"
-								fill="#cbd5e1"
+								style="fill: var(--color-pale-silver)"
 								class="font-bold opacity-0 group-hover/point:opacity-100 transition-opacity duration-200"
 							>
 								{formatScore(pt.score)}
@@ -427,7 +439,7 @@
 								y={height - 8}
 								text-anchor="middle"
 								font-size="7"
-								fill="#64748b"
+								style="fill: var(--color-slate-gray)"
 								class="tabular-nums"
 							>
 								{pt.axisLabel}
@@ -444,6 +456,29 @@
 				</div>
 			{/if}
 		</div>
+
+		{#if moonPoints.length > 0}
+			<div class="space-y-2">
+				<ol aria-label="Mood moons" class="flex flex-wrap gap-2">
+					{#each moonPoints as pt (pt.timestamp)}
+						<li
+							class="h-6 w-6 rounded-full sm:h-7 sm:w-7"
+							style:box-shadow="0 0 0 2px {pt.hex}"
+							title="{pt.axisLabel}: {pt.display}"
+						>
+							<AvatarMoonStatic
+								affect={{ label: pt.emotion, confidence: 1 }}
+								class="h-full w-full"
+							/>
+							<span class="sr-only"
+								>{pt.axisLabel}: {pt.display}, score {formatScore(pt.score)}</span
+							>
+						</li>
+					{/each}
+				</ol>
+				<p class="text-xs text-slate-gray">Each moon shows that day's strongest feeling.</p>
+			</div>
+		{/if}
 	</div>
 
 	<!-- Timeline of reflections -->
@@ -472,7 +507,7 @@
 
 					<!-- Companion Focus Card -->
 					<div
-						class="p-4 bg-violet-glow/10 border border-violet-glow/25 rounded-2xl flex gap-3 text-sm shadow-[0_0_24px_rgba(167,139,250,0.08)]"
+						class="p-4 bg-violet-glow/10 border border-violet-glow/25 rounded-2xl flex gap-3 text-sm shadow-[0_0_24px_color-mix(in_srgb,var(--color-violet-glow)_8%,transparent)]"
 					>
 						<Lightbulb size={18} class="mt-0.5 shrink-0 text-moon-yellow" aria-hidden="true" />
 						<div>

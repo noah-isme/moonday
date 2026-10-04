@@ -54,6 +54,30 @@ function average(values: number[]) {
 	return values.reduce((total, value) => total + value, 0) / values.length;
 }
 
+/** Most frequent label in a bucket; ties go to the label seen latest. */
+function dominantLabel(entries: Array<{ log: TrendLog }>) {
+	const counts = new Map<string, { count: number; last: number }>();
+	entries.forEach(({ log }, index) => {
+		const label = log.moodLabel || log.label;
+		if (!label) return;
+		const current = counts.get(label);
+		counts.set(label, { count: (current?.count ?? 0) + 1, last: index });
+	});
+
+	let best: string | undefined;
+	let bestStats = { count: 0, last: -1 };
+	for (const [label, stats] of counts) {
+		if (
+			stats.count > bestStats.count ||
+			(stats.count === bestStats.count && stats.last > bestStats.last)
+		) {
+			best = label;
+			bestStats = stats;
+		}
+	}
+	return best;
+}
+
 function groupLogs(
 	logs: Array<{ log: TrendLog; date: Date }>,
 	keyFor: (date: Date) => number,
@@ -69,13 +93,12 @@ function groupLogs(
 	return [...groups.entries()]
 		.sort(([a], [b]) => a - b)
 		.map(([timestamp, entries]) => {
-			const latest = entries.at(-1);
 			return {
 				timestamp,
 				score: average(entries.map(({ log }) => log.moodScore)),
 				label: labelFor(new Date(timestamp)),
 				count: entries.length,
-				moodLabel: latest?.log.moodLabel || latest?.log.label
+				moodLabel: dominantLabel(entries)
 			};
 		});
 }
