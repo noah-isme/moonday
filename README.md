@@ -88,6 +88,8 @@ fallback; `bun run db:backfill-embeddings` can populate missing vectors later.
 
 For Docker, pgvector, database reset, and `psql` instructions, see [Local PostgreSQL with Docker](docs/local-postgres.md).
 
+MOONDAY can be installed as a desktop app from Chrome or Edge, shows a small offline page when the local server is not running, and can show optional in-app check-in reminders while it is open. See [Installable app and check-in reminders](docs/installable-app.md).
+
 For a private Ubuntu staging VPS, use the [VPS staging deployment runbook](docs/deployment/vps-staging.md). It uses a loopback-bound Bun service behind Tailscale Serve, a fresh managed PostgreSQL database, and a manual full-SHA deployment workflow. It is not a public deployment: the current single-local-user data model still requires authentication and tenant isolation before internet exposure.
 
 Useful checks:

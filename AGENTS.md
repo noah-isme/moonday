@@ -896,6 +896,15 @@ src/lib/components/
 
 The avatar has two independent layers.
 
+Two further inputs adjust the same targets (`computeTargets(activity, label, confidence, options)` in
+`src/lib/moon/expressions.ts`):
+
+- **Persona baseline**: the active companion persona (`friendly`, `calm`, `sarcastic`, `mentor`,
+  `silent_listener`) shifts the resting face before the emotion blend; strong emotions still dominate.
+- **Breathing mode / gentle mode**: "Breathe with me" (60 s, 4 s in / 6 s out) makes the overlay moon the
+  only animated moon and drives its guide ring from the wall clock; gentle mode (set for two minutes
+  after a crisis flag) suppresses sparkles and bounce.
+
 **Activity** is what MOONDAY is doing right now:
 
 ```txt
