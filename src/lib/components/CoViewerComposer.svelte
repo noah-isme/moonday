@@ -47,6 +47,7 @@
 			<button
 				type="button"
 				onclick={() => (mode = key as CoViewerMode)}
+				aria-pressed={mode === key}
 				class="rounded-lg border px-2.5 py-1.5 text-xs transition-colors {mode === key
 					? 'border-violet-glow/60 bg-violet-glow/15 text-pale-silver'
 					: 'border-slate-gray/15 text-slate-gray hover:border-slate-gray/35 hover:text-pale-silver'}"
@@ -54,7 +55,7 @@
 			>
 		{/each}
 	</div>
-	<p class="mt-2 text-[11px] text-slate-gray">{CO_VIEWER_MODE_DETAILS[mode].description}</p>
+	<p class="mt-2 text-xs text-slate-gray">{CO_VIEWER_MODE_DETAILS[mode].description}</p>
 	<div class="mt-3 flex justify-end gap-2">
 		<button
 			type="button"

@@ -27,8 +27,8 @@ export const load: PageServerLoad = async () => {
 				bio: 'Senior Software Architect',
 				occupation: 'Software Architect',
 				communicationStyle: {
-					formality: 'to-the-point',
-					tone: 'straightforward',
+					formality: 'To-the-point',
+					tone: 'Straightforward',
 					sarcasmLevel: 'none'
 				}
 			})

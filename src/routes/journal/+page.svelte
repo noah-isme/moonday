@@ -4,6 +4,11 @@
 	import { buildTrendSeries, type TrendRange } from '$lib/journal/trends';
 	import { onMount } from 'svelte';
 	import { Lightbulb } from 'lucide-svelte';
+	import { emotionHex } from '$lib/emotion/palette';
+
+	const POSITIVE_HEX = emotionHex('happy');
+	const NEUTRAL_HEX = emotionHex('neutral');
+	const NEGATIVE_HEX = emotionHex('sad');
 
 	interface TrendData {
 		date: string;
@@ -173,11 +178,12 @@
 <div class="space-y-8 select-none">
 	<!-- Page Header -->
 	<div class="space-y-2 select-none">
-		<h1 class="text-2xl font-extrabold text-soft-white tracking-tight">
-			Journal & Reflection Trends
+		<p class="eyebrow">Journal</p>
+		<h1 class="font-display text-2xl font-extrabold tracking-tight text-soft-white md:text-3xl">
+			Your inner weather, over time
 		</h1>
-		<p class="text-xs text-slate-gray">
-			Analyze your emotional patterns and read MOONDAY's structured daily focus points.
+		<p class="text-sm text-slate-gray">
+			See how your moods have moved, and read the gentle focus points MOONDAY noticed along the way.
 		</p>
 	</div>
 
@@ -185,7 +191,7 @@
 		<div class="flex flex-wrap items-start justify-between gap-3">
 			<div>
 				<h2 class="text-sm font-bold text-soft-white">This week, tentatively</h2>
-				<p class="mt-1 text-xs text-slate-gray">
+				<p class="mt-1 text-sm text-slate-gray">
 					Built from your logged moods, daily reflections, and memories you approved. This is a
 					reflection, not a diagnosis.
 				</p>
@@ -194,7 +200,7 @@
 				type="button"
 				onclick={generateWeeklyReflection}
 				disabled={weeklyLoading}
-				class="rounded-xl bg-violet-glow px-3 py-2 text-xs font-semibold text-deep-navy disabled:opacity-50"
+				class="min-h-11 rounded-xl bg-violet-glow px-4 text-sm font-semibold text-deep-navy disabled:opacity-50 md:min-h-9"
 				>{weeklyLoading
 					? 'Generating…'
 					: weekly
@@ -203,46 +209,44 @@
 			>
 		</div>
 		{#if weekly && weekly.status !== 'dismissed'}
-			<div class="mt-4 grid gap-3 sm:grid-cols-2 text-xs">
+			<div class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
 				<div class="rounded-2xl bg-deep-navy/45 p-3 sm:col-span-2">
 					<p class="font-semibold text-pale-silver">{weekly.summary}</p>
 				</div>
 				<div class="rounded-2xl border border-slate-gray/10 p-3">
-					<p class="text-[10px] font-bold uppercase tracking-wide text-cyan-glow">
+					<p class="text-xs font-bold uppercase tracking-wide text-cyan-glow">
 						What may have helped
 					</p>
 					<p class="mt-1.5 text-pale-silver">{weekly.whatHelped}</p>
 				</div>
 				<div class="rounded-2xl border border-slate-gray/10 p-3">
-					<p class="text-[10px] font-bold uppercase tracking-wide text-moon-yellow">
+					<p class="text-xs font-bold uppercase tracking-wide text-moon-yellow">
 						What may have felt heavy
 					</p>
 					<p class="mt-1.5 text-pale-silver">{weekly.whatFeltHeavy}</p>
 				</div>
 				<div class="rounded-2xl border border-violet-glow/20 bg-violet-glow/5 p-3 sm:col-span-2">
-					<p class="text-[10px] font-bold uppercase tracking-wide text-violet-glow">
-						Suggested focus
-					</p>
+					<p class="text-xs font-bold uppercase tracking-wide text-violet-glow">Suggested focus</p>
 					<p class="mt-1.5 text-pale-silver">{weekly.suggestedFocus}</p>
 				</div>
 			</div>
-			{#if weekly.correction}<p class="mt-3 text-xs text-cyan-glow">
+			{#if weekly.correction}<p class="mt-3 text-sm text-cyan-glow">
 					Your correction: {weekly.correction}
 				</p>{/if}
-			<div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
+			<div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
 				<button
 					type="button"
 					onclick={() => (showCorrection = !showCorrection)}
-					class="rounded-lg border border-slate-gray/15 px-2.5 py-1.5 text-slate-gray hover:text-pale-silver"
+					class="min-h-11 rounded-lg border border-slate-gray/15 px-3 text-slate-gray hover:text-pale-silver md:min-h-9"
 					>Correct this</button
 				>
 				<button
 					type="button"
 					onclick={() => giveWeeklyFeedback('dismiss')}
-					class="rounded-lg px-2.5 py-1.5 text-slate-gray hover:text-soft-red"
+					class="min-h-11 rounded-lg px-3 text-slate-gray hover:text-soft-red md:min-h-9"
 					>Dismiss insight</button
 				>
-				<span class="ml-auto text-[11px] text-slate-gray">Week of {formatDate(weekStart)}</span>
+				<span class="ml-auto text-xs text-slate-gray">Week of {formatDate(weekStart)}</span>
 			</div>
 			{#if showCorrection}
 				<div class="mt-3 flex gap-2">
@@ -250,22 +254,28 @@
 						bind:value={correction}
 						maxlength="1000"
 						placeholder="What should MOONDAY understand differently?"
-						class="min-w-0 flex-1 rounded-xl border border-slate-gray/15 bg-deep-navy px-3 py-2 text-xs text-soft-white"
+						aria-label="Your correction"
+						class="min-w-0 flex-1 rounded-xl border border-slate-gray/15 bg-deep-navy px-3 py-2 text-sm text-soft-white"
 					/><button
 						type="button"
 						onclick={() => giveWeeklyFeedback('correct')}
-						class="rounded-xl bg-cyan-glow px-3 py-2 text-xs font-semibold text-deep-navy"
+						class="min-h-11 rounded-xl bg-cyan-glow px-3 text-sm font-semibold text-deep-navy md:min-h-9"
 						>Save correction</button
 					>
 				</div>
 			{/if}
 		{:else if weekly?.status === 'dismissed'}
-			<p class="mt-4 text-xs text-slate-gray">
+			<p class="mt-4 text-sm text-slate-gray">
 				You dismissed this week’s reflection. You can generate a new one whenever it would be
 				useful.
 			</p>
 		{:else if weeklyDraft}
-			<p class="mt-4 text-xs text-slate-gray">{weeklyDraft.summary}</p>
+			<p class="mt-4 text-sm text-slate-gray">{weeklyDraft.summary}</p>
+		{:else}
+			<p class="mt-4 text-sm text-slate-gray">
+				No weekly reflection yet. A few check-ins or conversations give MOONDAY something to reflect
+				on.
+			</p>
 		{/if}
 	</div>
 
@@ -275,8 +285,8 @@
 	>
 		<div class="flex flex-wrap items-start justify-between gap-3">
 			<div>
-				<h2 class="text-sm font-bold text-soft-white">Mood Trend Line</h2>
-				<p class="text-[10px] text-slate-gray">{trendDescription} · −5 to 5 scale</p>
+				<h2 class="text-sm font-bold text-soft-white">Mood trend</h2>
+				<p class="text-xs text-slate-gray">{trendDescription} · −5 to 5 scale</p>
 			</div>
 
 			<div
@@ -288,7 +298,7 @@
 						type="button"
 						onclick={() => (trendRange = range.value)}
 						aria-pressed={trendRange === range.value}
-						class="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors {trendRange ===
+						class="min-h-11 rounded-lg px-3 text-sm font-semibold md:min-h-8 transition-colors {trendRange ===
 						range.value
 							? 'bg-cyan-glow/15 text-cyan-glow'
 							: 'text-slate-gray hover:text-pale-silver'}"
@@ -299,14 +309,14 @@
 			</div>
 		</div>
 
-		<div class="flex justify-end gap-4 font-mono text-[10px] text-slate-gray">
-			<div class="flex items-center gap-1">
-				<span class="h-2 w-2 rounded-full bg-cyan-glow"></span>
-				<span>Positive</span>
+		<div class="flex justify-end gap-4 text-xs text-slate-gray">
+			<div class="flex items-center gap-1.5">
+				<span class="h-2 w-2 rounded-full" style:background-color={POSITIVE_HEX}></span>
+				<span>Lighter</span>
 			</div>
-			<div class="flex items-center gap-1">
-				<span class="h-2 w-2 rounded-full bg-soft-red"></span>
-				<span>Negative</span>
+			<div class="flex items-center gap-1.5">
+				<span class="h-2 w-2 rounded-full" style:background-color={NEGATIVE_HEX}></span>
+				<span>Heavier</span>
 			</div>
 		</div>
 
@@ -365,9 +375,9 @@
 
 						<!-- Gradient for the line -->
 						<linearGradient id="lineGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-							<stop offset="0%" stop-color="#22d3ee" />
-							<stop offset="50%" stop-color="#a78bfa" />
-							<stop offset="100%" stop-color="#f87171" />
+							<stop offset="0%" stop-color={POSITIVE_HEX} />
+							<stop offset="50%" stop-color={NEUTRAL_HEX} />
+							<stop offset="100%" stop-color={NEGATIVE_HEX} />
 						</linearGradient>
 					{/if}
 
@@ -385,7 +395,8 @@
 								cx={pt.x}
 								cy={pt.y}
 								r="8"
-								fill="rgba(167, 139, 250, 0.2)"
+								fill={NEUTRAL_HEX}
+								fill-opacity="0.2"
 								class="scale-0 group-hover/point:scale-100 transition-transform duration-200 origin-center"
 							/>
 							<!-- Inner marker -->
@@ -393,7 +404,7 @@
 								cx={pt.x}
 								cy={pt.y}
 								r="4"
-								fill={pt.score >= 0 ? '#22d3ee' : '#f87171'}
+								fill={pt.score >= 0 ? POSITIVE_HEX : NEGATIVE_HEX}
 								stroke="#0a0e17"
 								stroke-width="1.5"
 							/>
@@ -417,7 +428,7 @@
 								text-anchor="middle"
 								font-size="7"
 								fill="#64748b"
-								class="font-mono"
+								class="tabular-nums"
 							>
 								{pt.axisLabel}
 							</text>
@@ -425,9 +436,11 @@
 					{/each}
 				</svg>
 			{:else}
-				<div class="h-28 flex flex-col items-center justify-center text-center opacity-40">
-					<p class="text-xs font-semibold">No check-ins in this {trendRange} view.</p>
-					<p class="text-[10px] mt-0.5">Try another range or add a mood check-in from Home.</p>
+				<div class="flex h-28 flex-col items-center justify-center text-center text-slate-gray">
+					<p class="text-sm font-semibold text-pale-silver">
+						No check-ins in this {trendRange} view.
+					</p>
+					<p class="mt-0.5 text-xs">Try another range, or add a mood check-in from Home.</p>
 				</div>
 			{/if}
 		</div>
@@ -435,9 +448,7 @@
 
 	<!-- Timeline of reflections -->
 	<div class="space-y-4">
-		<h2 class="text-sm font-bold text-soft-white uppercase tracking-wider select-none">
-			Daily Reflections Timeline
-		</h2>
+		<h2 class="text-sm font-bold text-soft-white select-none">Daily reflections</h2>
 
 		<div class="space-y-4">
 			{#each reflections as reflection (reflection.id)}
@@ -446,28 +457,27 @@
 				>
 					<!-- Date Badge -->
 					<div class="flex justify-between items-center">
-						<span class="text-xs font-bold text-violet-glow font-mono"
+						<span class="text-xs font-bold text-violet-glow tabular-nums"
 							>{formatDate(reflection.date)}</span
 						>
 						<span
-							class="text-[9px] bg-violet-glow/10 text-violet-glow border border-violet-glow/15 px-2 py-0.5 rounded-full font-semibold uppercase tracking-wider"
+							class="text-xs bg-violet-glow/10 text-violet-glow border border-violet-glow/15 px-2 py-0.5 rounded-full font-semibold uppercase tracking-wider"
 						>
-							Completed Reflection
+							Reflection
 						</span>
 					</div>
 
 					<!-- Reflection Title / Mood Summary -->
-					<h3 class="text-md font-bold text-soft-white">{reflection.moodSummary}</h3>
+					<h3 class="text-base font-bold text-soft-white">{reflection.moodSummary}</h3>
 
 					<!-- Companion Focus Card -->
 					<div
-						class="p-4 bg-violet-glow/10 border border-violet-glow/25 rounded-2xl flex gap-3 text-xs shadow-[0_0_24px_rgba(167,139,250,0.08)]"
+						class="p-4 bg-violet-glow/10 border border-violet-glow/25 rounded-2xl flex gap-3 text-sm shadow-[0_0_24px_rgba(167,139,250,0.08)]"
 					>
 						<Lightbulb size={18} class="mt-0.5 shrink-0 text-moon-yellow" aria-hidden="true" />
 						<div>
-							<span
-								class="font-bold text-moon-yellow block text-[10px] uppercase tracking-wider mb-1"
-								>Suggested Navigator Focus</span
+							<span class="font-bold text-moon-yellow block text-xs uppercase tracking-wider mb-1"
+								>Suggested focus</span
 							>
 							<p class="text-soft-white leading-relaxed">{reflection.suggestedFocus}</p>
 						</div>
@@ -475,20 +485,20 @@
 
 					<!-- Core text grids -->
 					<div
-						class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs pt-2 border-t border-slate-gray/10"
+						class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm pt-2 border-t border-slate-gray/10"
 					>
 						<!-- Content -->
 						<div class="space-y-1">
-							<span class="font-bold text-slate-gray uppercase text-[9px] tracking-wider block"
-								>Emotional Summary</span
+							<span class="font-bold text-slate-gray uppercase text-xs tracking-wider block"
+								>Emotional summary</span
 							>
 							<p class="text-pale-silver leading-relaxed">{reflection.emotionalSummary}</p>
 						</div>
 
 						<!-- Content -->
 						<div class="space-y-1">
-							<span class="font-bold text-slate-gray uppercase text-[9px] tracking-wider block"
-								>Highlights & Events</span
+							<span class="font-bold text-slate-gray uppercase text-xs tracking-wider block"
+								>Highlights and events</span
 							>
 							<p class="text-pale-silver leading-relaxed">{reflection.importantEvents}</p>
 						</div>
@@ -496,7 +506,7 @@
 				</div>
 			{:else}
 				<div
-					class="rounded-3xl border border-dashed border-slate-gray/15 p-6 text-center text-xs text-slate-gray"
+					class="rounded-3xl border border-dashed border-slate-gray/15 p-6 text-center text-sm text-slate-gray"
 				>
 					No daily reflections yet. Generate one after a mood check-in or a meaningful conversation.
 				</div>

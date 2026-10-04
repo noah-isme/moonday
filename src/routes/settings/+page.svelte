@@ -6,7 +6,15 @@
 	import CharacterSelector from '$lib/components/CharacterSelector.svelte';
 	import ProviderSelector from '$lib/components/ProviderSelector.svelte';
 	import Dialog from '$lib/components/Dialog.svelte';
-	import { CircleCheck, TriangleAlert } from 'lucide-svelte';
+	import { Check, CircleCheck, TriangleAlert } from 'lucide-svelte';
+	import {
+		DEFAULT_FORMALITY,
+		DEFAULT_TONE,
+		FORMALITY_OPTIONS,
+		TONE_OPTIONS,
+		normalizeFormality,
+		normalizeTone
+	} from '$lib/settings/communicationStyle';
 
 	let { data, form } = $props<{
 		data: { profile: unknown };
@@ -49,8 +57,8 @@
 		return data.profile.communicationStyle || {};
 	});
 
-	let tone = $state('Empathetic');
-	let formality = $state('Casual / Gen Z');
+	let tone = $state<string>(DEFAULT_TONE);
+	let formality = $state<string>(DEFAULT_FORMALITY);
 	let sarcasmLevelNum = $state(1);
 	let warmth = $state(4);
 	let directness = $state(3);
@@ -108,8 +116,13 @@
 	// Synchronize when commStyle changes
 	$effect(() => {
 		const style = commStyle;
-		if (style.tone) tone = style.tone;
-		if (style.formality) formality = style.formality;
+		// Stored values may be lowercase seeds or aliases; map them onto an <option> value.
+		if (style.tone) tone = normalizeTone(style.tone);
+		if (style.formality) formality = normalizeFormality(style.formality);
+		// The chosen preset is saved alongside the style; restore it so the card stays marked.
+		selectedPreset = companionPresets.some((preset) => preset.id === style.preset)
+			? (style.preset as string)
+			: null;
 		if (style.sarcasmLevel) {
 			const levelStr = String(style.sarcasmLevel).toLowerCase();
 			if (levelStr === 'none' || levelStr === '0') sarcasmLevelNum = 0;
@@ -195,7 +208,7 @@
 	}
 </script>
 
-<div class="space-y-8 select-none max-w-3xl mx-auto w-full">
+<div class="space-y-8 select-none w-full">
 	<!-- Page Header -->
 	<div class="space-y-2">
 		<p class="eyebrow">Make it yours</p>
@@ -277,7 +290,7 @@
 							placeholder="Noah"
 						/>
 						{#if form?.error?.name}
-							<span class="text-[10px] text-soft-red font-semibold">{form.error.name[0]}</span>
+							<span class="text-xs text-soft-red font-semibold">{form.error.name[0]}</span>
 						{/if}
 					</div>
 
@@ -295,8 +308,7 @@
 							placeholder="Software Architect"
 						/>
 						{#if form?.error?.occupation}
-							<span class="text-[10px] text-soft-red font-semibold">{form.error.occupation[0]}</span
-							>
+							<span class="text-xs text-soft-red font-semibold">{form.error.occupation[0]}</span>
 						{/if}
 					</div>
 				</div>
@@ -313,7 +325,7 @@
 						class="w-full p-3 text-xs bg-[#141b2b] border border-[rgba(255,255,255,0.05)] rounded-xl text-soft-white focus:outline-none focus:ring-2 focus:ring-violet-glow/50 focus:border-violet-glow disabled:opacity-55 transition-all resize-none"
 						placeholder="Senior Software Architect..."></textarea>
 					{#if form?.error?.bio}
-						<span class="text-[10px] text-soft-red font-semibold">{form.error.bio[0]}</span>
+						<span class="text-xs text-soft-red font-semibold">{form.error.bio[0]}</span>
 					{/if}
 				</div>
 
@@ -328,13 +340,24 @@
 							<button
 								type="button"
 								onclick={() => applyPreset(preset)}
+								aria-pressed={selectedPreset === preset.id}
 								class="rounded-xl border p-3 text-left transition-colors {selectedPreset ===
 								preset.id
-									? 'border-violet-glow/60 bg-violet-glow/10'
+									? 'border-moon-amber/70 bg-moon-amber/8 ring-2 ring-moon-amber/40'
 									: 'border-slate-gray/10 bg-deep-navy/20 hover:border-violet-glow/30'}"
 							>
-								<span class="block text-xs font-semibold text-pale-silver">{preset.name}</span>
-								<span class="mt-1 block text-[10px] text-slate-gray">{preset.description}</span>
+								<span class="flex items-center justify-between gap-2">
+									<span class="text-xs font-semibold text-pale-silver">{preset.name}</span>
+									{#if selectedPreset === preset.id}
+										<span
+											class="inline-flex items-center gap-1 rounded-full bg-moon-amber px-2 py-0.5 text-xs font-bold text-deep-navy"
+										>
+											<Check size={12} strokeWidth={3} aria-hidden="true" />
+											<span>Selected</span>
+										</span>
+									{/if}
+								</span>
+								<span class="mt-1 block text-xs text-slate-gray">{preset.description}</span>
 							</button>
 						{/each}
 					</div>
@@ -347,12 +370,11 @@
 								id="tone"
 								bind:value={tone}
 								disabled={isSubmitting}
-								class="w-full p-2.5 text-xs bg-[#141b2b] border border-[rgba(255,255,255,0.05)] rounded-xl text-soft-white focus:outline-none focus:ring-2 focus:ring-violet-glow/50 focus:border-violet-glow disabled:opacity-55 transition-all cursor-pointer"
+								class="select-dark w-full text-sm disabled:opacity-55"
 							>
-								<option value="Straightforward">Straightforward</option>
-								<option value="Sarcastic / Roasting">Sarcastic / Roasting</option>
-								<option value="Empathetic">Empathetic</option>
-								<option value="Analytical">Analytical</option>
+								{#each TONE_OPTIONS as option (option)}
+									<option value={option}>{option}</option>
+								{/each}
 							</select>
 						</div>
 
@@ -364,11 +386,11 @@
 								id="formality"
 								bind:value={formality}
 								disabled={isSubmitting}
-								class="w-full p-2.5 text-xs bg-[#141b2b] border border-[rgba(255,255,255,0.05)] rounded-xl text-soft-white focus:outline-none focus:ring-2 focus:ring-violet-glow/50 focus:border-violet-glow disabled:opacity-55 transition-all cursor-pointer"
+								class="select-dark w-full text-sm disabled:opacity-55"
 							>
-								<option value="Casual / Gen Z">Casual / Gen Z</option>
-								<option value="Professional">Professional</option>
-								<option value="To-the-point">To-the-point</option>
+								{#each FORMALITY_OPTIONS as option (option)}
+									<option value={option}>{option}</option>
+								{/each}
 							</select>
 						</div>
 
@@ -378,19 +400,19 @@
 								<label for="sarcasmLevelRange" class="text-xs font-semibold text-pale-silver"
 									>Sarcasm Level</label
 								>
-								<span class="text-xs font-bold text-violet-glow font-mono">{sarcasmLabel}</span>
+								<span class="text-xs font-bold text-violet-glow">{sarcasmLabel}</span>
 							</div>
 							<div class="flex items-center gap-3 py-1">
-								<span class="text-[10px] text-slate-gray">None</span>
+								<span class="text-xs text-slate-gray">None</span>
 								<input
 									type="range"
 									id="sarcasmLevelRange"
 									min="0"
 									max="5"
 									bind:value={sarcasmLevelNum}
-									class="flex-1 h-1.5 accent-violet-glow cursor-pointer"
+									class="range-dark flex-1"
 								/>
-								<span class="text-[10px] text-slate-gray font-semibold">Brutal</span>
+								<span class="text-xs text-slate-gray font-semibold">Brutal</span>
 							</div>
 						</div>
 					</div>
@@ -402,7 +424,7 @@
 									<label for={control.id} class="font-semibold text-pale-silver"
 										>{control.label}</label
 									>
-									<span class="font-mono text-violet-glow">{control.value}/5</span>
+									<span class="text-violet-glow tabular-nums">{control.value}/5</span>
 								</div>
 								<input
 									id={control.id}
@@ -422,14 +444,14 @@
 												| 'curiosity',
 											Number((event.currentTarget as HTMLInputElement).value)
 										)}
-									class="accent-violet-glow"
+									class="range-dark"
 								/>
 							</div>
 						{/each}
 					</div>
 
 					<div class="rounded-xl border border-violet-glow/20 bg-violet-glow/5 p-3">
-						<p class="text-[10px] font-bold uppercase tracking-wider text-violet-glow">
+						<p class="text-xs font-bold uppercase tracking-wider text-violet-glow">
 							Live reply preview
 						</p>
 						<p class="mt-1.5 text-xs leading-relaxed text-pale-silver">“{previewResponse}”</p>
@@ -453,7 +475,7 @@
 					/>
 
 					{#if form?.error?.communicationStyle}
-						<span class="text-[10px] text-soft-red font-semibold"
+						<span class="text-xs text-soft-red font-semibold"
 							>{form.error.communicationStyle[0]}</span
 						>
 					{/if}
@@ -597,7 +619,7 @@
 				>
 					<div class="flex flex-col">
 						<span class="text-xs font-semibold text-pale-silver">Voice Dictation (Input)</span>
-						<span class="text-[9px] text-slate-gray mt-0.5">Toggle browser microphone access</span>
+						<span class="text-xs text-slate-gray mt-0.5">Toggle browser microphone access</span>
 					</div>
 					<button
 						onclick={() => settingsStore.toggleVoiceInput()}
@@ -621,7 +643,7 @@
 				>
 					<div class="flex flex-col">
 						<span class="text-xs font-semibold text-pale-silver">MOONDAY Voice (Output)</span>
-						<span class="text-[9px] text-slate-gray mt-0.5"
+						<span class="text-xs text-slate-gray mt-0.5"
 							>Uses local Kokoro for English; browser fallback otherwise</span
 						>
 					</div>
@@ -649,7 +671,7 @@
 							value={settingsStore.voiceName}
 							onchange={(event) =>
 								settingsStore.setVoiceName((event.currentTarget as HTMLSelectElement).value)}
-							class="rounded-xl border border-slate-gray/10 bg-deep-navy p-2.5 text-xs text-pale-silver"
+							class="select-dark w-full text-sm"
 						>
 							<option value="">Use a voice matching the conversation language</option>
 							{#each voiceStore.voices as voice (voice.name)}
@@ -669,9 +691,9 @@
 							value={settingsStore.voiceRate}
 							oninput={(event) =>
 								settingsStore.setVoiceRate(Number((event.currentTarget as HTMLInputElement).value))}
-							class="accent-violet-glow"
+							class="range-dark"
 						/>
-						<span class="text-[10px] text-slate-gray"
+						<span class="text-xs text-slate-gray"
 							>MOONDAY reads only the first few sentences aloud.</span
 						>
 					</label>
@@ -714,7 +736,7 @@
 			>
 				<div>
 					<p class="text-xs font-semibold text-pale-silver">Daily check-ins</p>
-					<p class="text-[10px] text-slate-gray">You can always dismiss or start fresh.</p>
+					<p class="text-xs text-slate-gray">You can always dismiss or start fresh.</p>
 				</div>
 				<button
 					onclick={() => settingsStore.toggleProactiveCheckIns()}
@@ -740,7 +762,7 @@
 								settingsStore.setProactiveCheckInFrequency(
 									(event.currentTarget as HTMLSelectElement).value as 'daily' | 'weekdays'
 								)}
-							class="mt-1.5 w-full rounded-xl border border-slate-gray/10 bg-deep-navy p-2.5 text-xs text-pale-silver"
+							class="select-dark mt-1.5 w-full text-sm"
 						>
 							<option value="daily">Every day</option><option value="weekdays">Weekdays only</option
 							>
@@ -755,7 +777,7 @@
 									(event.currentTarget as HTMLSelectElement).value as
 										'morning' | 'afternoon' | 'evening'
 								)}
-							class="mt-1.5 w-full rounded-xl border border-slate-gray/10 bg-deep-navy p-2.5 text-xs text-pale-silver"
+							class="select-dark mt-1.5 w-full text-sm"
 						>
 							<option value="morning">Morning</option><option value="afternoon">Afternoon</option
 							><option value="evening">Evening</option>

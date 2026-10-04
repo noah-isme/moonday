@@ -45,7 +45,7 @@
 		type="button"
 		onclick={handleVoiceClick}
 		disabled={!voiceStore.isSupported || voiceStore.isTranscribing}
-		class="relative flex items-center justify-center w-10 h-10 rounded-full transition-all duration-300 {!voiceStore.isSupported
+		class="relative flex items-center justify-center h-11 w-11 md:h-10 md:w-10 rounded-full transition-all duration-300 {!voiceStore.isSupported
 			? 'bg-soft-dark-blue/50 text-slate-gray/40 cursor-not-allowed opacity-50'
 			: voiceStore.isListening
 				? 'bg-cyan-glow text-deep-navy shadow-cyan-glow cursor-pointer'

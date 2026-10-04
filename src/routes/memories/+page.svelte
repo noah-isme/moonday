@@ -28,6 +28,36 @@
 	let memoryToDelete = $state<Memory | null>(null);
 	let clearAllDialogOpen = $state(false);
 
+	// Decorative constellation: fixed coordinates so renders (and visual snapshots) are stable.
+	const STARS: ReadonlyArray<readonly [x: number, y: number, r: number]> = [
+		[14, 62, 1.6],
+		[32, 40, 2.2],
+		[52, 54, 1.4],
+		[70, 26, 2.6],
+		[92, 44, 1.8],
+		[108, 18, 1.4],
+		[124, 58, 2.4],
+		[146, 36, 1.6],
+		[162, 70, 1.3],
+		[178, 22, 2],
+		[196, 48, 1.5],
+		[22, 16, 1.1],
+		[60, 80, 1.2],
+		[100, 76, 1.1],
+		[136, 84, 1.4],
+		[186, 86, 1.1],
+		[84, 8, 1],
+		[204, 14, 1.2]
+	];
+	const LINKS: ReadonlyArray<readonly [from: number, to: number]> = [
+		[0, 1],
+		[1, 3],
+		[3, 4],
+		[4, 6],
+		[6, 7],
+		[7, 9]
+	];
+
 	onMount(() => {
 		void memoryStore.loadMemories();
 	});
@@ -146,9 +176,40 @@
 	}
 </script>
 
+{#snippet constellation(className: string)}
+	<svg
+		viewBox="0 0 216 96"
+		class={className}
+		aria-hidden="true"
+		focusable="false"
+		xmlns="http://www.w3.org/2000/svg"
+	>
+		{#each LINKS as [from, to] (`${from}-${to}`)}
+			<line
+				x1={STARS[from][0]}
+				y1={STARS[from][1]}
+				x2={STARS[to][0]}
+				y2={STARS[to][1]}
+				stroke="currentColor"
+				stroke-opacity="0.28"
+				stroke-width="0.8"
+			/>
+		{/each}
+		{#each STARS as [cx, cy, r], index (index)}
+			<circle
+				{cx}
+				{cy}
+				{r}
+				fill={index < 10 ? 'var(--color-moon-amber)' : 'currentColor'}
+				fill-opacity={index < 10 ? 0.9 : 0.45}
+			/>
+		{/each}
+	</svg>
+{/snippet}
+
 <div class="space-y-8 select-none">
 	<!-- Page Header -->
-	<div class="flex flex-wrap items-start justify-between gap-3">
+	<div class="flex flex-wrap items-center justify-between gap-4">
 		<div class="space-y-2">
 			<p class="eyebrow">Your constellation</p>
 			<h1 class="font-display text-3xl font-extrabold tracking-tight text-soft-white">
@@ -158,15 +219,7 @@
 				The useful details you chose to keep — editable, private, and never set in stone.
 			</p>
 		</div>
-		{#if memoryStore.list.length > 0}
-			<button
-				type="button"
-				onclick={promptClearAll}
-				class="rounded-xl border border-soft-red/25 px-3 py-2 text-xs font-semibold text-soft-red hover:bg-soft-red/10"
-			>
-				Clear all memories
-			</button>
-		{/if}
+		{@render constellation('hidden h-24 w-56 shrink-0 text-cyan-glow sm:block')}
 	</div>
 
 	<!-- Filter and Search Toolbar -->
@@ -196,7 +249,8 @@
 					type="text"
 					bind:value={searchQuery}
 					placeholder="Search memories by keyword..."
-					class="w-full pl-10 pr-4 py-2.5 text-sm rounded-xl bg-deep-navy border border-slate-gray/10 text-soft-white placeholder-slate-gray focus:border-violet-glow/30 transition-all duration-300"
+					aria-label="Search memories"
+					class="w-full min-h-11 pl-10 pr-4 py-2.5 text-sm rounded-xl bg-deep-navy border border-slate-gray/10 text-soft-white placeholder-slate-gray focus:border-violet-glow/30 transition-all duration-300"
 				/>
 			</div>
 
@@ -204,7 +258,8 @@
 			<div class="w-full md:w-60">
 				<select
 					bind:value={selectedType}
-					class="w-full p-2.5 text-sm rounded-xl bg-deep-navy border border-slate-gray/10 text-soft-white focus:border-violet-glow/30 transition-all duration-300 capitalize"
+					aria-label="Filter by category"
+					class="select-dark w-full text-sm"
 				>
 					{#each memoryTypes as type (type.value)}
 						<option value={type.value}>{type.label}</option>
@@ -217,13 +272,13 @@
 	{#if recentlyDeleted}
 		<div
 			role="status"
-			class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-4 px-4 py-3 rounded-2xl bg-soft-dark-blue border border-violet-glow/30 shadow-2xl text-xs text-pale-silver"
+			class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-4 px-4 py-3 rounded-2xl bg-soft-dark-blue border border-violet-glow/30 shadow-2xl text-sm text-pale-silver"
 		>
 			<span>Memory forgotten.</span>
 			<button
 				type="button"
 				onclick={undoDelete}
-				class="font-bold text-violet-glow hover:text-soft-white cursor-pointer"
+				class="min-h-11 px-2 font-bold text-violet-glow hover:text-soft-white cursor-pointer md:min-h-8"
 			>
 				Undo
 			</button>
@@ -240,39 +295,37 @@
 					<!-- Editing state Card Form -->
 					<div class="space-y-4">
 						<div class="space-y-1">
-							<label
-								for="memory-title"
-								class="block text-[10px] uppercase font-bold text-slate-gray">Title</label
+							<label for="memory-title" class="block text-xs uppercase font-bold text-slate-gray"
+								>Title</label
 							>
 							<input
 								id="memory-title"
 								type="text"
 								bind:value={editForm.title}
-								class="w-full p-2 text-xs rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white focus:border-violet-glow/30"
+								class="w-full p-2 text-sm rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white focus:border-violet-glow/30"
 							/>
 						</div>
 						<div class="space-y-1">
-							<label
-								for="memory-content"
-								class="block text-[10px] uppercase font-bold text-slate-gray">Content</label
+							<label for="memory-content" class="block text-xs uppercase font-bold text-slate-gray"
+								>Content</label
 							>
 							<textarea
 								id="memory-content"
 								bind:value={editForm.content}
 								rows="3"
-								class="w-full p-2 text-xs rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white focus:border-violet-glow/30 resize-none"
+								class="w-full p-2 text-sm rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white focus:border-violet-glow/30 resize-none"
 							></textarea>
 						</div>
 						<div class="grid grid-cols-2 gap-4">
 							<div class="space-y-1">
 								<label
 									for="memory-category"
-									class="block text-[10px] uppercase font-bold text-slate-gray">Category</label
+									class="block text-xs uppercase font-bold text-slate-gray">Category</label
 								>
 								<select
 									id="memory-category"
 									bind:value={editForm.type}
-									class="w-full p-2 text-xs rounded-lg bg-deep-navy border border-slate-gray/10 text-soft-white focus:border-violet-glow/30 capitalize"
+									class="select-dark w-full text-sm"
 								>
 									{#each memoryTypes.slice(1) as type (type.value)}
 										<option value={type.value}>{type.label}</option>
@@ -282,7 +335,7 @@
 							<div class="space-y-1">
 								<label
 									for="memory-importance"
-									class="block text-[10px] uppercase font-bold text-slate-gray"
+									class="block text-xs uppercase font-bold text-slate-gray"
 									>Importance ({editForm.importance})</label
 								>
 								<input
@@ -291,7 +344,7 @@
 									min="1"
 									max="10"
 									bind:value={editForm.importance}
-									class="w-full accent-violet-glow bg-deep-navy h-1.5 rounded-lg cursor-pointer"
+									class="range-dark"
 								/>
 							</div>
 						</div>
@@ -301,14 +354,16 @@
 						<!-- Action buttons -->
 						<div class="flex gap-2 pt-2 justify-end select-none">
 							<button
+								type="button"
 								onclick={cancelEdit}
-								class="py-1.5 px-3 rounded-lg border border-slate-gray/10 hover:bg-slate-gray/10 text-xs font-semibold text-pale-silver cursor-pointer"
+								class="min-h-11 px-3 rounded-lg border border-slate-gray/10 hover:bg-slate-gray/10 text-sm font-semibold text-pale-silver cursor-pointer md:min-h-9"
 							>
 								Cancel
 							</button>
 							<button
+								type="button"
 								onclick={() => saveEdit(memory.id)}
-								class="primary-action cursor-pointer rounded-lg px-4 py-1.5 text-xs font-bold"
+								class="primary-action min-h-11 cursor-pointer rounded-lg px-4 text-sm font-bold md:min-h-9"
 							>
 								Save changes
 							</button>
@@ -318,7 +373,7 @@
 					<!-- View state Card -->
 					<div class="flex justify-between items-start gap-2">
 						<span
-							class="text-[9px] bg-violet-glow/10 text-violet-glow border border-violet-glow/15 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider"
+							class="text-xs bg-violet-glow/10 text-violet-glow border border-violet-glow/15 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider"
 						>
 							{memory.type.replace('_', ' ')}
 						</span>
@@ -326,11 +381,14 @@
 						<!-- Action Controls -->
 						<div class="flex items-center gap-1.5">
 							<button
+								type="button"
 								onclick={() => startEdit(memory)}
-								class="p-1.5 rounded-lg hover:bg-deep-navy/40 text-slate-gray hover:text-cyan-glow transition-colors duration-300 cursor-pointer"
-								title="Edit memory context"
+								class="inline-flex h-11 w-11 items-center justify-center rounded-lg hover:bg-deep-navy/40 text-slate-gray hover:text-cyan-glow transition-colors duration-300 cursor-pointer md:h-8 md:w-8"
+								aria-label="Edit memory"
+								title="Edit memory"
 							>
 								<svg
+									aria-hidden="true"
 									xmlns="http://www.w3.org/2000/svg"
 									fill="none"
 									viewBox="0 0 24 24"
@@ -346,11 +404,14 @@
 								</svg>
 							</button>
 							<button
+								type="button"
 								onclick={() => promptDelete(memory)}
-								class="p-1.5 rounded-lg hover:bg-deep-navy/40 text-slate-gray hover:text-soft-red transition-colors duration-300 cursor-pointer"
+								class="inline-flex h-11 w-11 items-center justify-center rounded-lg hover:bg-deep-navy/40 text-slate-gray hover:text-soft-red transition-colors duration-300 cursor-pointer md:h-8 md:w-8"
+								aria-label="Forget this memory"
 								title="Forget this memory"
 							>
 								<svg
+									aria-hidden="true"
 									xmlns="http://www.w3.org/2000/svg"
 									fill="none"
 									viewBox="0 0 24 24"
@@ -373,7 +434,7 @@
 
 					<!-- Confidence signals -->
 					<div
-						class="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-gray/10 text-[10px] font-mono"
+						class="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-gray/10 text-xs tabular-nums"
 					>
 						<span class="px-2 py-1 rounded-md bg-violet-glow/10 text-violet-glow"
 							>Importance {memory.importance}/10</span
@@ -391,26 +452,13 @@
 			<div
 				class="col-span-1 md:col-span-2 bg-soft-dark-blue/40 border border-dashed border-slate-gray/10 rounded-3xl p-10 text-center text-slate-gray select-none py-16"
 			>
-				<svg
-					xmlns="http://www.w3.org/2000/svg"
-					fill="none"
-					viewBox="0 0 24 24"
-					stroke-width="1.5"
-					stroke="currentColor"
-					class="w-12 h-12 mx-auto mb-3 opacity-30"
-				>
-					<path
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z"
-					/>
-				</svg>
+				{@render constellation('mx-auto mb-4 h-20 w-48 text-cyan-glow opacity-70')}
 				{#if searchQuery.trim() || selectedType !== 'all'}
-					<p class="text-sm font-semibold">No memories matched your search.</p>
-					<p class="text-xs max-w-sm mx-auto mt-1">Try a different word or category.</p>
+					<p class="text-sm font-semibold text-pale-silver">No memories matched your search.</p>
+					<p class="text-sm max-w-sm mx-auto mt-1">Try a different word or category.</p>
 				{:else}
-					<p class="text-sm font-semibold">Nothing saved yet.</p>
-					<p class="text-xs max-w-sm mx-auto mt-1">
+					<p class="text-sm font-semibold text-pale-silver">Nothing saved yet.</p>
+					<p class="text-sm max-w-sm mx-auto mt-1">
 						Talk to MOONDAY and useful context will be kept here automatically. You can edit or
 						remove anything it saves.
 					</p>
@@ -418,6 +466,25 @@
 			</div>
 		{/each}
 	</div>
+
+	{#if memoryStore.list.length > 0}
+		<section
+			class="space-y-2 border-t border-soft-red/15 pt-6"
+			aria-labelledby="memories-danger-zone"
+		>
+			<h2 id="memories-danger-zone" class="text-sm font-bold text-soft-red/90">Danger zone</h2>
+			<p class="text-sm text-slate-gray">
+				Forget everything MOONDAY has saved. Your conversations stay as they are.
+			</p>
+			<button
+				type="button"
+				onclick={promptClearAll}
+				class="-mx-2 min-h-11 cursor-pointer rounded-lg px-2 text-sm font-semibold text-soft-red/80 underline-offset-4 hover:text-soft-red hover:underline md:min-h-9"
+			>
+				Clear all memories
+			</button>
+		</section>
+	{/if}
 
 	<Dialog
 		bind:open={deleteDialogOpen}

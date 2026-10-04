@@ -120,7 +120,7 @@
 			class="rounded-lg border border-slate-gray/15 px-3 py-2 text-xs text-pale-silver hover:border-cyan-glow/50"
 			>Add image or video</button
 		>
-		<span class="self-center text-[11px] text-slate-gray"
+		<span class="self-center text-xs text-slate-gray"
 			>Images: 3 MB, max 2 · Video: 6 MB, max 1 · cannot mix</span
 		>
 	</div>
@@ -138,7 +138,8 @@
 					<button
 						type="button"
 						onclick={() => (images = images.filter((i) => i.id !== image.id))}
-						class="absolute right-1 top-1 rounded bg-deep-navy/80 px-1.5 py-0.5 text-[10px] text-soft-white"
+						aria-label="Remove {image.name}"
+						class="absolute right-1 top-1 rounded bg-deep-navy/80 px-1.5 py-0.5 text-xs text-soft-white"
 						>Remove</button
 					>
 				</div>
@@ -155,9 +156,12 @@
 						<track kind="captions" />
 					</video>
 					<div class="flex items-center justify-between gap-2 px-2 py-1.5">
-						<span class="truncate text-[11px] text-slate-gray">{video.name}</span>
-						<button type="button" onclick={() => (videos = [])} class="text-[10px] text-soft-white"
-							>Remove</button
+						<span class="truncate text-xs text-slate-gray">{video.name}</span>
+						<button
+							type="button"
+							onclick={() => (videos = [])}
+							aria-label="Remove {video.name}"
+							class="text-xs text-soft-white">Remove</button
 						>
 					</div>
 				</div>
@@ -182,7 +186,7 @@
 				>{isPreviewing ? 'Fetching…' : 'Fetch preview'}</button
 			>
 		</div>
-		<p class="mt-1.5 text-[11px] text-slate-gray">
+		<p class="mt-1.5 text-xs text-slate-gray">
 			Fetching sends this URL to MOONDAY’s preview service. Only public http(s) links are allowed.
 		</p>
 		{#if preview}
@@ -192,10 +196,11 @@
 					<button
 						type="button"
 						onclick={() => (preview = null)}
-						class="text-[11px] text-slate-gray hover:text-pale-silver">Remove</button
+						aria-label="Remove link preview"
+						class="text-xs text-slate-gray hover:text-pale-silver">Remove</button
 					>
 				</div>
-				<p class="mt-1 line-clamp-3 text-[11px] text-slate-gray">{preview.content}</p>
+				<p class="mt-1 line-clamp-3 text-xs text-slate-gray">{preview.content}</p>
 			</div>
 		{/if}
 	</div>
