@@ -25,3 +25,34 @@ export function isLoopbackAddress(address: string | undefined | null): boolean {
 }
 
 export const LOCAL_ONLY_MESSAGE = 'MOONDAY is configured for local access only.';
+
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+function hostWithoutPort(host: string): string {
+	const trimmed = host.trim().toLowerCase();
+	if (trimmed.startsWith('[')) {
+		const end = trimmed.indexOf(']');
+		return end === -1 ? trimmed : trimmed.slice(0, end + 1);
+	}
+	// A bare IPv6 literal (no brackets) contains several colons and no port.
+	if ((trimmed.match(/:/g) ?? []).length > 1) return trimmed;
+	return trimmed.split(':', 1)[0];
+}
+
+/**
+ * DNS-rebinding guard. Allows loopback host names on any port, plus the exact
+ * host (with port) of the configured ORIGIN when one is set.
+ */
+export function isAllowedHost(hostHeader: string | null, origin: string | undefined): boolean {
+	if (!hostHeader || !hostHeader.trim()) return false;
+	const host = hostHeader.trim().toLowerCase();
+	if (LOOPBACK_HOSTNAMES.has(hostWithoutPort(host))) return true;
+	if (origin) {
+		try {
+			return host === new URL(origin).host.toLowerCase();
+		} catch {
+			return false;
+		}
+	}
+	return false;
+}
