@@ -17,6 +17,10 @@ export default defineConfig({
 			// binds to loopback by default; hooks.server.ts enforces the same boundary.
 			adapter: adapter(),
 
+			// AppServices.svelte registers src/service-worker.ts itself, in production
+			// builds only, so `vite dev` (and e2e) never runs a worker.
+			serviceWorker: { register: false },
+
 			typescript: {
 				config: (config) => ({
 					...config,

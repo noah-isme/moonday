@@ -32,6 +32,7 @@
 		"test:e2e": "playwright test",
 		"test:e2e:install": "playwright install --with-deps chromium",
 		"test:e2e:update": "playwright test --update-snapshots",
+		"icons:generate": "bun scripts/generate-pwa-icons.ts",
 		"start": "bun server.mjs",
 		"test": "npm run test:unit -- --run",
 		"db:push": "drizzle-kit push",

@@ -1,0 +1,20 @@
+{
+	"name": "MOONDAY",
+	"short_name": "MOONDAY",
+	"description": "A private, local companion for reflecting on your day, your moods and what matters to you.",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
+	"background_color": "#061716",
+	"theme_color": "#061716",
+	"icons": [
+		{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+		{ "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+		{
+			"src": "/icons/icon-512-maskable.png",
+			"sizes": "512x512",
+			"type": "image/png",
+			"purpose": "maskable"
+		}
+	]
+}
