@@ -626,6 +626,7 @@ export const POST: RequestHandler = async (event) => {
 		let emotionAnalysis: {
 			primaryEmotion: string;
 			moodScore: number;
+			confidence?: number;
 			shouldStoreMemory: boolean;
 		} | null = null;
 

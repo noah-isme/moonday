@@ -27,7 +27,7 @@ export type ChatVariantEvent =
 			conversationId: string;
 			conversationTitle: string | null;
 			userMessageId: string;
-			emotion: { primaryEmotion: string; moodScore: number };
+			emotion: { primaryEmotion: string; moodScore: number; confidence?: number };
 			usedMemories: Array<{ id: string; title: string; type: string }>;
 	  }
 	| { type: 'token'; content: string }
@@ -52,6 +52,7 @@ export type ChatVariantOptions = {
 	emotion: {
 		primaryEmotion: string;
 		moodScore: number;
+		confidence?: number;
 		shouldStoreMemory: boolean;
 	};
 	usedMemories: Array<{ id: string; title: string; type: string }>;
@@ -138,7 +139,8 @@ export async function* runChatVariant(
 			userMessageId,
 			emotion: {
 				primaryEmotion: emotion.primaryEmotion,
-				moodScore: emotion.moodScore
+				moodScore: emotion.moodScore,
+				confidence: emotion.confidence
 			},
 			usedMemories
 		});

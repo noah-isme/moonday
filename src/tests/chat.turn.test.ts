@@ -257,6 +257,13 @@ describe.skipIf(!databaseAvailable)('chat turn service', () => {
 		expect(saved).toHaveLength(0);
 	});
 
+	it('carries the classifier confidence on the start event', async () => {
+		const events = await collectEvents(runChatTurn({ message: 'confidence please' }));
+		const start = events[0];
+		if (start?.type !== 'start') throw new Error('expected start event');
+		expect(start.emotion.confidence).toBe(0.9);
+	});
+
 	it('recalls memories through the shared retriever and honors opt-out', async () => {
 		memoryState.relevant = [
 			{ id: 'm1', title: 'Tea preference', content: 'User likes tea.', type: 'preference' }

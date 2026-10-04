@@ -65,7 +65,7 @@ export type ChatTurnEvent =
 			type: 'start';
 			conversationId: string;
 			userMessageId: string;
-			emotion: { primaryEmotion: string; moodScore: number };
+			emotion: { primaryEmotion: string; moodScore: number; confidence?: number };
 			usedMemories: Array<{ id: string; title: string; type: string }>;
 	  }
 	| { type: 'token'; content: string }
@@ -427,7 +427,8 @@ export async function* runChatTurn(options: ChatTurnOptions): AsyncGenerator<Cha
 			userMessageId: userMessageRecord.id,
 			emotion: {
 				primaryEmotion: emotionAnalysis.primaryEmotion,
-				moodScore: emotionAnalysis.moodScore
+				moodScore: emotionAnalysis.moodScore,
+				confidence: emotionAnalysis.confidence
 			},
 			usedMemories: usedMemories.map(({ id, title, type }) => ({ id, title, type }))
 		});
