@@ -3,11 +3,16 @@
 	import { chatStore } from '$lib/stores/chat.svelte';
 	import { memoryStore } from '$lib/stores/memory.svelte';
 	import { voiceStore } from '$lib/stores/voice.svelte';
-	import { MOODS } from '$lib/stores/mood.svelte';
 	import { fade } from 'svelte/transition';
 	import { renderSafeMarkdown } from './markdown';
 	import { RESPONSE_FEEDBACK_LABELS, type ResponseFeedbackType } from '$lib/types/feedback';
 	import AvatarMoonStatic from './AvatarMoonStatic.svelte';
+	import {
+		UNKNOWN_CONFIDENCE,
+		emotionHex,
+		emotionTagCopy,
+		isEmotionLabel
+	} from '$lib/emotion/palette';
 	import Popover from './Popover.svelte';
 	import MoodIcon from './MoodIcon.svelte';
 	import {
@@ -40,6 +45,12 @@
 	let feedbackSaved = $state<string | null>(null);
 	let adjustMenuOpen = $state(false);
 	let moreMenuOpen = $state(false);
+	// Mobile-only: the adjust options expand inside the "More response actions" menu.
+	let moreAdjustOpen = $state(false);
+
+	$effect(() => {
+		if (!moreMenuOpen) moreAdjustOpen = false;
+	});
 
 	const responseAdjustments = [
 		['Shorter', 'Please make your previous response shorter and clearer.'],
@@ -103,10 +114,13 @@
 		}
 	});
 
-	// Find the semantic mood icon and colors if an assistant message has an emotion label.
-	const emotionDetails = $derived.by(() => {
-		if (message.role !== 'assistant' || !message.emotionLabel) return null;
-		return MOODS.find((m) => m.label === message.emotionLabel) || null;
+	// The start-event emotion is a read of the *user's* message, stored on the reply.
+	// Shown as hedged copy only; neutral (or anything unrecognised) shows nothing.
+	const emotionTag = $derived.by(() => {
+		if (message.role !== 'assistant' || !isEmotionLabel(message.emotionLabel)) return null;
+		const copy = emotionTagCopy(message.emotionLabel);
+		if (!copy) return null;
+		return { label: message.emotionLabel, copy, hex: emotionHex(message.emotionLabel) };
 	});
 
 	// True only for the reply currently being streamed into.
@@ -148,7 +162,12 @@
 		>
 			{#if message.role === 'assistant'}
 				<div class="mt-5 h-8 w-8 shrink-0">
-					<AvatarMoonStatic state="idle" />
+					<AvatarMoonStatic
+						affect={{
+							label: message.emotionLabel ?? 'neutral',
+							confidence: message.emotionConfidence ?? UNKNOWN_CONFIDENCE
+						}}
+					/>
 				</div>
 			{/if}
 
@@ -158,7 +177,11 @@
 						? 'justify-end'
 						: 'justify-start'}"
 				>
-					<span class="font-medium text-pale-silver">
+					<span
+						class="font-medium {message.role === 'user'
+							? 'text-pale-silver'
+							: 'text-moon-amber/90'}"
+					>
 						{message.role === 'user' ? 'You' : characterName}
 					</span>
 					<span aria-hidden="true">·</span>
@@ -179,7 +202,7 @@
 					class="rounded-3xl px-5 py-4 text-base leading-[1.65] transition-all duration-300 {message.role ===
 					'user'
 						? 'rounded-tr-lg border border-violet-glow/25 bg-[linear-gradient(135deg,#40366f,#17584f)] text-soft-white font-semibold shadow-[0_12px_34px_rgba(0,0,0,0.2)]'
-						: 'rounded-tl-lg border border-cyan-glow/10 bg-[linear-gradient(145deg,rgba(10,39,36,0.98),rgba(5,26,24,0.98))] text-soft-white shadow-[0_14px_36px_rgba(0,0,0,0.22)]'} {isLastAssistant &&
+						: 'rounded-tl-lg border border-cyan-glow/10 border-l-[3px] border-l-moon-amber/60 bg-[linear-gradient(145deg,rgba(10,39,36,0.98),rgba(5,26,24,0.98))] text-soft-white shadow-[inset_0_1px_0_rgba(245,212,143,0.08),inset_14px_0_28px_-20px_rgba(245,212,143,0.28),0_14px_36px_rgba(0,0,0,0.22)]'} {isLastAssistant &&
 					(chatStore.isThinking || chatStore.isStreaming)
 						? 'opacity-80'
 						: ''}"
@@ -218,13 +241,14 @@
 					{/if}
 				</div>
 
-				{#if emotionDetails}
+				{#if emotionTag}
 					<span
-						class="mt-1 inline-flex w-fit items-center gap-1.5 rounded-full border border-current/30 px-2.5 py-1 text-xs font-medium capitalize {emotionDetails.color}"
-						title="Possible reflected mood"
+						class="emotion-tag mt-1 inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
+						style:--emotion={emotionTag.hex}
+						title="MOONDAY's read of your message, not a diagnosis"
 					>
-						<MoodIcon name={emotionDetails.icon} size={14} />
-						{emotionDetails.label}
+						<MoodIcon name={emotionTag.label} size={14} color={emotionTag.hex} />
+						{emotionTag.copy}
 					</span>
 				{/if}
 
@@ -234,7 +258,7 @@
 							type="button"
 							onclick={() => chatStore.rerollLastMessage()}
 							disabled={chatStore.isStreaming || chatStore.isThinking || chatStore.isRerolling}
-							class="message-action"
+							class="message-action hidden md:inline-flex"
 							title="Generate another response"
 						>
 							<RefreshCw
@@ -244,7 +268,11 @@
 							/>
 							<span>{chatStore.isRerolling ? 'Regenerating…' : 'Regenerate'}</span>
 						</button>
-						<button type="button" onclick={saveReflection} class="message-action">
+						<button
+							type="button"
+							onclick={saveReflection}
+							class="message-action hidden md:inline-flex"
+						>
 							<Bookmark size={15} aria-hidden="true" />
 							<span>Save</span>
 						</button>
@@ -254,47 +282,49 @@
 							<button
 								type="button"
 								onclick={() => submitFeedback('helpful')}
-								class="message-action"
+								class="message-action hidden md:inline-flex"
 							>
 								<ThumbsUp size={15} aria-hidden="true" />
 								<span>Helpful</span>
 							</button>
 						{/if}
 
-						<Popover bind:open={adjustMenuOpen} placement="bottom-start">
-							{#snippet trigger({
-								onclick,
-								'aria-haspopup': ariaHasPopup,
-								'aria-expanded': ariaExpanded
-							})}
-								<button
-									type="button"
-									{onclick}
-									aria-haspopup={ariaHasPopup}
-									aria-expanded={ariaExpanded}
-									class="message-action"
-								>
-									<SlidersHorizontal size={15} aria-hidden="true" />
-									<span>Adjust response</span>
-									<ChevronDown size={13} aria-hidden="true" />
-								</button>
-							{/snippet}
-							<div class="message-menu" role="menu" aria-label="Adjust response">
-								{#each responseAdjustments as action (action[0])}
+						<div class="hidden md:contents">
+							<Popover bind:open={adjustMenuOpen} placement="bottom-start">
+								{#snippet trigger({
+									onclick,
+									'aria-haspopup': ariaHasPopup,
+									'aria-expanded': ariaExpanded
+								})}
 									<button
 										type="button"
-										role="menuitem"
-										onclick={() => {
-											adjustMenuOpen = false;
-											chatStore.sendMessage(action[1]);
-										}}
-										disabled={chatStore.isThinking || chatStore.isStreaming}
+										{onclick}
+										aria-haspopup={ariaHasPopup}
+										aria-expanded={ariaExpanded}
+										class="message-action"
 									>
-										{action[0]}
+										<SlidersHorizontal size={15} aria-hidden="true" />
+										<span>Adjust response</span>
+										<ChevronDown size={13} aria-hidden="true" />
 									</button>
-								{/each}
-							</div>
-						</Popover>
+								{/snippet}
+								<div class="message-menu" role="menu" aria-label="Adjust response">
+									{#each responseAdjustments as action (action[0])}
+										<button
+											type="button"
+											role="menuitem"
+											onclick={() => {
+												adjustMenuOpen = false;
+												chatStore.sendMessage(action[1]);
+											}}
+											disabled={chatStore.isThinking || chatStore.isStreaming}
+										>
+											{action[0]}
+										</button>
+									{/each}
+								</div>
+							</Popover>
+						</div>
 
 						<Popover bind:open={moreMenuOpen} placement="bottom-end">
 							{#snippet trigger({
@@ -307,7 +337,7 @@
 									{onclick}
 									aria-haspopup={ariaHasPopup}
 									aria-expanded={ariaExpanded}
-									class="icon-button h-8 w-8 text-slate-gray"
+									class="icon-button h-11 w-11 text-slate-gray md:h-8 md:w-8"
 									title="More response actions"
 									aria-label="More response actions"
 								>
@@ -315,6 +345,77 @@
 								</button>
 							{/snippet}
 							<div class="message-menu" role="menu" aria-label="More response actions">
+								<!-- Mobile: the inline actions collapse into this menu. -->
+								<button
+									type="button"
+									role="menuitem"
+									class="md:hidden"
+									onclick={() => {
+										moreMenuOpen = false;
+										chatStore.rerollLastMessage();
+									}}
+									disabled={chatStore.isStreaming || chatStore.isThinking || chatStore.isRerolling}
+								>
+									<RefreshCw size={15} aria-hidden="true" />
+									Regenerate
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									class="md:hidden"
+									onclick={() => {
+										moreMenuOpen = false;
+										saveReflection();
+									}}
+								>
+									<Bookmark size={15} aria-hidden="true" />
+									Save
+								</button>
+								{#if message.persisted && !feedbackSaved}
+									<button
+										type="button"
+										role="menuitem"
+										class="md:hidden"
+										onclick={() => {
+											moreMenuOpen = false;
+											submitFeedback('helpful');
+										}}
+									>
+										<ThumbsUp size={15} aria-hidden="true" />
+										Helpful
+									</button>
+								{/if}
+								<button
+									type="button"
+									role="menuitem"
+									class="md:hidden"
+									aria-expanded={moreAdjustOpen}
+									onclick={() => (moreAdjustOpen = !moreAdjustOpen)}
+								>
+									<SlidersHorizontal size={15} aria-hidden="true" />
+									Adjust response
+									<ChevronDown
+										size={13}
+										class="ml-auto transition-transform {moreAdjustOpen ? 'rotate-180' : ''}"
+										aria-hidden="true"
+									/>
+								</button>
+								{#if moreAdjustOpen}
+									{#each responseAdjustments as action (action[0])}
+										<button
+											type="button"
+											role="menuitem"
+											class="pl-8 md:hidden"
+											onclick={() => {
+												moreMenuOpen = false;
+												chatStore.sendMessage(action[1]);
+											}}
+											disabled={chatStore.isThinking || chatStore.isStreaming}
+										>
+											{action[0]}
+										</button>
+									{/each}
+								{/if}
 								<button
 									type="button"
 									role="menuitem"
@@ -376,7 +477,7 @@
 						<button
 							type="button"
 							onclick={startEditing}
-							class="icon-button h-8 w-8 text-slate-gray"
+							class="icon-button h-11 w-11 text-slate-gray md:h-8 md:w-8"
 							title="Edit message"
 							aria-label="Edit message"
 						>
@@ -396,59 +497,82 @@
 		contain-intrinsic-size: auto 160px;
 	}
 
-	:global(.message-action) {
-		display: inline-flex;
-		min-height: 2rem;
-		align-items: center;
-		gap: 0.375rem;
-		border: 1px solid rgb(255 255 255 / 0.08);
-		border-radius: 0.625rem;
-		padding: 0.35rem 0.625rem;
-		color: var(--color-pale-silver);
-		font-size: 0.75rem;
-		font-weight: 600;
-		transition:
-			border-color 160ms ease,
-			background-color 160ms ease,
-			color 160ms ease;
-	}
+	/* Declare Tailwind's layer order here too: in dev this sheet can be injected before
+	   layout.css, and a first-seen `@layer components` would then rank below preflight. */
+	@layer properties, theme, base, components, utilities;
 
-	:global(.message-action:hover) {
-		border-color: rgb(103 230 210 / 0.35);
-		background: rgb(103 230 210 / 0.08);
-		color: var(--color-soft-white);
-	}
+	@layer components {
+		:global(.message-action) {
+			display: inline-flex;
+			min-height: 2rem;
+			align-items: center;
+			gap: 0.375rem;
+			border: 1px solid rgb(255 255 255 / 0.08);
+			border-radius: 0.625rem;
+			padding: 0.35rem 0.625rem;
+			color: var(--color-pale-silver);
+			font-size: var(--text-xs);
+			font-weight: 600;
+			transition:
+				border-color 160ms ease,
+				background-color 160ms ease,
+				color 160ms ease;
+		}
 
-	:global(.message-action:disabled) {
-		cursor: not-allowed;
-		opacity: 0.5;
-	}
+		:global(.message-action:hover) {
+			border-color: rgb(103 230 210 / 0.35);
+			background: rgb(103 230 210 / 0.08);
+			color: var(--color-soft-white);
+		}
 
-	.message-menu {
-		display: grid;
-		min-width: 11rem;
-		gap: 0.125rem;
-		border: 1px solid rgb(255 255 255 / 0.1);
-		border-radius: 0.875rem;
-		background: #102a28;
-		padding: 0.375rem;
-		box-shadow: 0 16px 40px rgb(0 0 0 / 0.35);
-	}
+		:global(.message-action:disabled) {
+			cursor: not-allowed;
+			opacity: 0.5;
+		}
 
-	.message-menu button {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		border-radius: 0.625rem;
-		padding: 0.55rem 0.625rem;
-		color: var(--color-pale-silver);
-		font-size: 0.75rem;
-		text-align: left;
-	}
+		.message-menu {
+			display: grid;
+			min-width: 11rem;
+			gap: 0.125rem;
+			border: 1px solid rgb(255 255 255 / 0.1);
+			border-radius: 0.875rem;
+			background: #102a28;
+			padding: 0.375rem;
+			box-shadow: 0 16px 40px rgb(0 0 0 / 0.35);
+		}
 
-	.message-menu button:hover {
-		background: rgb(255 255 255 / 0.06);
-		color: var(--color-soft-white);
+		.message-menu button {
+			display: flex;
+			align-items: center;
+			gap: 0.5rem;
+			border-radius: 0.625rem;
+			padding: 0.55rem 0.625rem;
+			color: var(--color-pale-silver);
+			font-size: var(--text-xs);
+			text-align: left;
+		}
+
+		.message-menu button:hover {
+			background: rgb(255 255 255 / 0.06);
+			color: var(--color-soft-white);
+		}
+
+		@media (max-width: 767px) {
+			.message-menu button {
+				min-height: 2.75rem;
+			}
+		}
+
+		.message-menu button:disabled {
+			cursor: not-allowed;
+			opacity: 0.5;
+		}
+
+		.emotion-tag {
+			border-color: color-mix(in srgb, var(--emotion) 35%, transparent);
+			background: color-mix(in srgb, var(--emotion) 8%, transparent);
+			color: color-mix(in srgb, var(--emotion) 80%, var(--color-soft-white));
+		}
 	}
 
 	:global(.markdown-content p) {

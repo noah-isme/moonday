@@ -19,12 +19,15 @@
 		name,
 		size = 18,
 		strokeWidth = 1.8,
-		class: className = ''
+		class: className = '',
+		color
 	} = $props<{
 		name: MoodIconName;
 		size?: number;
 		strokeWidth?: number;
 		class?: string;
+		/** Optional palette hex (see `$lib/emotion/palette`); defaults to currentColor. */
+		color?: string;
 	}>();
 
 	const icons = {
@@ -45,4 +48,4 @@
 	let Icon = $derived(icons[name as MoodIconName]);
 </script>
 
-<Icon {size} {strokeWidth} class={className} aria-hidden="true" />
+<Icon {size} {strokeWidth} class={className} color={color ?? 'currentColor'} aria-hidden="true" />

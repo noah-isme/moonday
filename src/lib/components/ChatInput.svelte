@@ -3,6 +3,7 @@
 	import Popover from './Popover.svelte';
 	import { voiceStore } from '$lib/stores/voice.svelte';
 	import { chatStore } from '$lib/stores/chat.svelte';
+	import { uiStore } from '$lib/stores/ui.svelte';
 	import { BrainCircuit, Globe2, LoaderCircle, Paperclip, Send, Sparkles, X } from 'lucide-svelte';
 
 	let {
@@ -38,6 +39,10 @@
 		textarea.style.height = 'auto';
 		textarea.style.height = `${textarea.scrollHeight}px`;
 	});
+
+	// A focused composer reads as "listening" on the moon. Unmounting while focused
+	// fires no blur, so clear the flag on teardown as well.
+	$effect(() => () => uiStore.setComposerFocused(false));
 
 	// Handle sending messages
 	function handleSend() {
@@ -94,7 +99,7 @@
 				<button
 					type="button"
 					onclick={discardTranscript}
-					class="text-slate-gray hover:text-pale-silver"
+					class="min-h-11 px-2 text-slate-gray hover:text-pale-silver md:min-h-0"
 				>
 					Discard
 				</button>
@@ -160,6 +165,8 @@
 			bind:this={textarea}
 			bind:value={textValue}
 			onkeydown={handleKeyDown}
+			onfocus={() => uiStore.setComposerFocused(true)}
+			onblur={() => uiStore.setComposerFocused(false)}
 			placeholder={voiceStore.isListening ? 'Listening…' : 'Share a thought…'}
 			disabled={isThinking}
 			rows="1"
@@ -197,7 +204,7 @@
 				type="button"
 				onclick={handleSend}
 				disabled={!textValue.trim() || isThinking}
-				class="flex h-10 w-10 items-center justify-center rounded-full border border-cyan-glow/30 bg-[linear-gradient(135deg,#126f65,#245a55)] text-soft-white shadow-[0_0_22px_rgba(7,80,71,0.2)] transition-all hover:scale-105 disabled:scale-100 disabled:bg-deep-navy/50 disabled:text-slate-gray disabled:shadow-none"
+				class="flex h-11 w-11 items-center justify-center rounded-full md:h-10 md:w-10 border border-cyan-glow/30 bg-[linear-gradient(135deg,#126f65,#245a55)] text-soft-white shadow-[0_0_22px_rgba(7,80,71,0.2)] transition-all hover:scale-105 disabled:scale-100 disabled:bg-deep-navy/50 disabled:text-slate-gray disabled:shadow-none"
 				title="Send message"
 				aria-label="Send message"
 			>
@@ -219,7 +226,7 @@
 			<button
 				type="button"
 				onclick={() => (voiceStore.errorMessage = null)}
-				class="text-slate-gray hover:text-pale-silver"
+				class="inline-flex h-11 w-11 items-center justify-center text-slate-gray hover:text-pale-silver md:h-8 md:w-8"
 				aria-label="Dismiss voice error"
 			>
 				<X size={15} aria-hidden="true" />
@@ -255,6 +262,14 @@
 	.active-research {
 		background: rgb(173 156 255 / 0.15);
 		color: var(--color-violet-glow);
+	}
+
+	@media (max-width: 767px) {
+		/* 44px touch targets on phones and small tablets. */
+		.composer-icon {
+			width: 2.75rem;
+			height: 2.75rem;
+		}
 	}
 
 	@media (max-width: 639px) {

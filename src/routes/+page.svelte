@@ -2,7 +2,9 @@
 	import { moodStore, MOODS } from '$lib/stores/mood.svelte';
 	import MoodCheckIn from '$lib/components/MoodCheckIn.svelte';
 	import MoodIcon from '$lib/components/MoodIcon.svelte';
+	import AvatarMoon from '$lib/components/AvatarMoon.svelte';
 	import { characterStore } from '$lib/stores/character.svelte';
+	import { emotionDisplay } from '$lib/emotion/palette';
 	import { MessageCircle, NotebookTabs } from 'lucide-svelte';
 	import { resolveRoute } from '$app/paths';
 
@@ -19,77 +21,101 @@
 		return MOODS.find((m) => m.label === todayLog.moodLabel) || null;
 	});
 
-	// Get a welcome message based on active character
 	let greetingMessage = $derived.by(() => {
 		const name = characterStore.activeCharacter.name;
 		if (todayLog) {
-			return `Glad to see you checked in today. I'm here as ${name} to reflect on whatever you need.`;
-		} else {
-			return `Hello. I am ${name}, your navigator. Let's start with a small check-in to see how you are carrying your day.`;
+			return `Glad you checked in today. ${name} is here whenever you want to talk it through.`;
 		}
+		return `I'm ${name}. Talk it out, or start with a quick check-in below.`;
 	});
 </script>
 
-<div class="space-y-8 flex-1 flex flex-col justify-center max-w-2xl mx-auto w-full py-4">
-	<!-- Top Hero Branding -->
-	<div class="space-y-4 text-center">
-		<p class="eyebrow">Your emotional co-pilot is online</p>
-		<h1
-			class="font-display text-4xl font-extrabold tracking-[-0.04em] text-soft-white select-none md:text-5xl"
-		>
-			Hey. How’s your <span
-				class="bg-gradient-to-r from-cyan-glow to-violet-glow bg-clip-text text-transparent"
-				>inner weather?</span
-			>
-		</h1>
-		<p class="mx-auto max-w-lg text-base leading-relaxed text-slate-gray">
-			{greetingMessage}
-		</p>
-	</div>
-
-	<!-- Today Summary or Mood Check-In -->
-	{#if !moodStore.checkedInToday}
-		<!-- Show Mood check-in if they haven't checked in today -->
-		<div class="animate-[fadeIn_0.5s_ease-out]">
-			<MoodCheckIn />
+<div class="flex w-full flex-1 flex-col space-y-8 py-2">
+	<section
+		class="flex flex-col items-center gap-3 text-center md:gap-4"
+		aria-labelledby="home-heading"
+	>
+		<!-- Sized wrapper: AvatarMoon's root is h-full w-full, so size comes from its parent. -->
+		<div class="h-40 w-40 shrink-0 md:h-56 md:w-56">
+			<AvatarMoon />
 		</div>
+		<div class="space-y-2">
+			<p class="eyebrow hidden md:block">Your emotional navigator</p>
+			<h1
+				id="home-heading"
+				class="font-display text-2xl font-extrabold tracking-[-0.04em] text-soft-white select-none sm:text-3xl md:text-5xl"
+			>
+				How’s your <span
+					class="bg-gradient-to-r from-cyan-glow to-violet-glow bg-clip-text text-transparent"
+					>inner weather?</span
+				>
+			</h1>
+			<p class="mx-auto max-w-lg text-sm leading-relaxed text-slate-gray md:text-base">
+				{greetingMessage}
+			</p>
+		</div>
+		<div class="flex flex-col items-center gap-1.5">
+			<a
+				href={resolveRoute('/chat')}
+				class="primary-action inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-6 text-base font-bold"
+			>
+				<MessageCircle size={18} aria-hidden="true" />
+				<span>Talk to MOONDAY</span>
+			</a>
+			<p class="text-xs text-slate-gray">Picks up where you left off.</p>
+		</div>
+	</section>
+
+	{#if !moodStore.checkedInToday}
+		<section class="ambient-panel w-full rounded-[2rem] p-4 shadow-xl md:p-6">
+			<MoodCheckIn />
+		</section>
 	{:else}
-		<!-- Show checked in summary if checked in -->
-		<div
-			class="ambient-panel mx-auto w-full max-w-xl animate-[fadeIn_0.5s_ease-out] space-y-6 rounded-[2rem] p-6 text-center shadow-xl md:p-8"
+		<section
+			class="ambient-panel w-full animate-[fadeIn_0.5s_ease-out] space-y-6 rounded-[2rem] p-6 text-center shadow-xl md:p-8"
+			aria-labelledby="today-heading"
 		>
 			<div class="space-y-2">
-				<span class="eyebrow block">Today's reflection</span>
-				<h2 class="font-display text-2xl font-bold text-soft-white">You checked in. Nice.</h2>
+				<span class="eyebrow block">Today's check-in</span>
+				<h2 id="today-heading" class="font-display text-2xl font-bold text-soft-white">
+					You checked in. Nice.
+				</h2>
 			</div>
 
-			<!-- Large Mood Visual -->
 			{#if todayLog && todayMoodDetails}
 				<div class="dark-section flex flex-col items-center justify-center rounded-2xl p-6">
-					<span class="mb-3 text-violet-glow" aria-hidden="true">
-						<MoodIcon name={todayMoodDetails.icon} size={48} strokeWidth={1.4} />
+					<span class="mb-3" aria-hidden="true">
+						<MoodIcon
+							name={todayMoodDetails.icon}
+							size={48}
+							strokeWidth={1.4}
+							color={todayMoodDetails.hex}
+						/>
 					</span>
-					<span class="text-lg font-bold capitalize text-soft-white mb-1">{todayLog.moodLabel}</span
+					<span class="mb-1 text-lg font-bold text-soft-white"
+						>{emotionDisplay(todayMoodDetails.label)}</span
 					>
 
-					<!-- Levels grid -->
 					<div
-						class="grid grid-cols-2 gap-6 w-full max-w-xs mt-4 pt-4 border-t border-slate-gray/10 text-xs font-semibold text-slate-gray font-mono"
+						class="mt-4 grid w-full max-w-xs grid-cols-2 gap-6 border-t border-slate-gray/10 pt-4 text-sm text-slate-gray"
 					>
 						<div class="text-center">
-							<span class="block text-[10px] uppercase text-slate-gray mb-1">Energy Level</span>
-							<span class="text-cyan-glow text-sm">{todayLog.energyLevel} / 5</span>
+							<span class="mb-1 block text-sm text-slate-gray">Energy</span>
+							<span class="font-semibold text-cyan-glow tabular-nums"
+								>{todayLog.energyLevel} / 5</span
+							>
 						</div>
 						<div class="text-center">
-							<span class="block text-[10px] uppercase text-slate-gray mb-1">Stress Level</span>
-							<span class="text-soft-red text-sm">{todayLog.stressLevel} / 5</span>
+							<span class="mb-1 block text-sm text-slate-gray">Stress</span>
+							<span class="font-semibold text-soft-red tabular-nums"
+								>{todayLog.stressLevel} / 5</span
+							>
 						</div>
 					</div>
 
-					<!-- Daily Note -->
 					{#if todayLog.note}
 						<div
-							class="mt-4 p-3 bg-soft-dark-blue rounded-xl text-sm italic text-pale-silver max-w-sm w-full border border-slate-gray/10 text-center"
+							class="mt-4 w-full max-w-sm rounded-xl border border-slate-gray/10 bg-soft-dark-blue p-3 text-center text-sm text-pale-silver italic"
 						>
 							"{todayLog.note}"
 						</div>
@@ -97,29 +123,21 @@
 				</div>
 			{/if}
 
-			<div class="text-xs text-slate-gray max-w-sm mx-auto leading-relaxed select-none">
-				You can update your check-in notes in the Journal, or discuss these feelings directly with
-				your companion.
-			</div>
+			<p class="mx-auto max-w-sm text-sm leading-relaxed text-slate-gray">
+				You can revisit check-ins in the Journal, or talk these feelings through with your
+				companion.
+			</p>
 
-			<!-- Navigation Buttons to other parts of app -->
-			<div class="grid grid-cols-2 gap-3 pt-2">
-				<a
-					href={resolveRoute('/chat')}
-					class="primary-action flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold"
-				>
-					<MessageCircle size={17} aria-hidden="true" />
-					<span>Open Reflections</span>
-				</a>
+			<div class="flex justify-center">
 				<a
 					href={resolveRoute('/journal')}
-					class="flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-soft-dark-blue border border-slate-gray/10 text-soft-white font-semibold text-sm hover:bg-slate-gray/10 transition-all duration-300"
+					class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-gray/10 bg-soft-dark-blue px-4 text-sm font-semibold text-soft-white transition-all duration-300 hover:bg-slate-gray/10"
 				>
 					<NotebookTabs size={17} aria-hidden="true" />
 					<span>View Journal</span>
 				</a>
 			</div>
-		</div>
+		</section>
 	{/if}
 </div>
 

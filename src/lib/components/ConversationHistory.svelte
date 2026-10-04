@@ -56,7 +56,7 @@
 			<button
 				type="button"
 				onclick={createConversation}
-				class="icon-button text-cyan-glow"
+				class="icon-button h-11 w-11 text-cyan-glow md:h-9 md:w-9"
 				title="Start a new conversation"
 				aria-label="Start a new conversation"
 			>
@@ -66,7 +66,7 @@
 				<button
 					type="button"
 					onclick={onClose}
-					class="icon-button text-slate-gray"
+					class="icon-button h-11 w-11 text-slate-gray md:h-9 md:w-9"
 					title="Close conversation history"
 					aria-label="Close conversation history"
 				>
@@ -118,7 +118,7 @@
 						<button
 							type="button"
 							onclick={() => startRename(conversation)}
-							class="icon-button h-7 w-7 text-slate-gray hover:text-cyan-glow"
+							class="icon-button h-11 w-11 text-slate-gray md:h-7 md:w-7 hover:text-cyan-glow"
 							title="Rename conversation"
 							aria-label={`Rename ${conversation.title}`}
 						>
@@ -128,7 +128,7 @@
 							<button
 								type="button"
 								onclick={() => chatStore.deleteConversation(conversation.id)}
-								class="icon-button h-7 w-7 text-slate-gray hover:text-soft-red"
+								class="icon-button h-11 w-11 text-slate-gray md:h-7 md:w-7 hover:text-soft-red"
 								title="Delete conversation"
 								aria-label={`Delete ${conversation.title}`}
 							>
@@ -141,26 +141,36 @@
 		{:else}
 			<div class="flex flex-col items-center py-10 text-center text-slate-gray">
 				<MessageCircle size={24} class="mb-2" aria-hidden="true" />
-				<p class="text-sm">No conversations yet.</p>
+				<p class="text-sm font-semibold text-pale-silver">No conversations yet</p>
+				<p class="mt-1 max-w-[16rem] text-xs">
+					When you start talking with MOONDAY, your conversations will gather here.
+				</p>
 			</div>
 		{/each}
 	</div>
 </div>
 
 <style>
-	:global(.icon-button) {
-		display: inline-flex;
-		width: 2.25rem;
-		height: 2.25rem;
-		align-items: center;
-		justify-content: center;
-		border-radius: 0.75rem;
-		transition:
-			color 160ms ease,
-			background-color 160ms ease;
-	}
+	/* Declare Tailwind's layer order here too: in dev this sheet can be injected before
+	   layout.css, and a first-seen `@layer components` would then rank below preflight. */
+	@layer properties, theme, base, components, utilities;
 
-	:global(.icon-button:hover) {
-		background: rgb(255 255 255 / 0.06);
+	/* Layered so per-use size utilities (e.g. h-11 w-11 md:h-8 md:w-8) can override it. */
+	@layer components {
+		:global(.icon-button) {
+			display: inline-flex;
+			width: 2.25rem;
+			height: 2.25rem;
+			align-items: center;
+			justify-content: center;
+			border-radius: 0.75rem;
+			transition:
+				color 160ms ease,
+				background-color 160ms ease;
+		}
+
+		:global(.icon-button:hover) {
+			background: rgb(255 255 255 / 0.06);
+		}
 	}
 </style>

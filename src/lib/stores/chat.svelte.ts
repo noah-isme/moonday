@@ -3,6 +3,8 @@ import { SvelteDate, SvelteSet, SvelteURLSearchParams } from 'svelte/reactivity'
 import { characterStore } from './character.svelte';
 import { settingsStore } from './settings.svelte';
 import { uiStore } from '$lib/stores/ui.svelte';
+import { isEmotionLabel, UNKNOWN_CONFIDENCE } from '$lib/emotion/palette';
+import { pulseForToken } from '$lib/moon/mouth';
 import type { CoViewerMode } from '$lib/types/co-viewer';
 import type { ImageAttachment, UrlContext, VideoAttachment } from '$lib/types/multimodal';
 import type { ResponseFeedbackType } from '$lib/types/feedback';
@@ -15,6 +17,8 @@ export interface ChatMessage {
 	persisted?: boolean;
 	emotionLabel?: string;
 	moodScore?: number;
+	/** Classifier confidence from the live start event; not persisted. */
+	emotionConfidence?: number;
 	status?: string;
 	createdAt: string;
 }
@@ -104,6 +108,53 @@ function createTokenBatcher(apply: (text: string) => void) {
 			flush();
 		}
 	};
+}
+
+/**
+ * Token batcher for an assistant reply that also drives the moon: every pushed
+ * token pulses the mouth envelope (no reactive write), and every applied frame
+ * keeps the turn activity at 'speaking'. `apply` is the loop's own closure, so
+ * it keeps resolving the message by its current key after server IDs are adopted.
+ */
+function withMouthPulse(apply: (text: string) => void) {
+	const batcher = createTokenBatcher((text) => {
+		apply(text);
+		uiStore.setActivity('speaking');
+	});
+	return {
+		push(text: string) {
+			uiStore.mouth.pulse(pulseForToken(text));
+			batcher.push(text);
+		},
+		flushNow() {
+			batcher.flushNow();
+		}
+	};
+}
+
+type StartEmotionUpdates = Pick<ChatMessage, 'emotionLabel' | 'moodScore' | 'emotionConfidence'>;
+
+/**
+ * Apply the SSE `start` emotion (the classification of the user's message) to the
+ * assistant message and the moon, then mark the turn as speaking. Labels are
+ * validated before use; a missing confidence falls back to `UNKNOWN_CONFIDENCE`.
+ */
+function applyStartEmotion(
+	data: { emotion?: { primaryEmotion?: unknown; moodScore?: unknown; confidence?: unknown } },
+	updateMessage: (updates: StartEmotionUpdates) => void
+) {
+	const emotion = data.emotion;
+	if (emotion) {
+		const label = isEmotionLabel(emotion.primaryEmotion) ? emotion.primaryEmotion : 'neutral';
+		const moodScore = typeof emotion.moodScore === 'number' ? emotion.moodScore : 0;
+		const confidence =
+			typeof emotion.confidence === 'number' ? emotion.confidence : UNKNOWN_CONFIDENCE;
+		updateMessage({ emotionLabel: label, moodScore, emotionConfidence: confidence });
+		uiStore.setAffect({ label, confidence, moodScore });
+	} else {
+		updateMessage({ emotionLabel: 'neutral', moodScore: 0 });
+	}
+	uiStore.setActivity('speaking');
 }
 
 export class ChatStore {
@@ -476,9 +527,7 @@ export class ChatStore {
 		this.error = null;
 		this.saveToLocalStorage();
 
-		// Change avatar to listening, then thinking
-		characterStore.activeCharacter.avatarState = 'thinking';
-		uiStore.setMoonState('thinking');
+		uiStore.setActivity('thinking');
 
 		const assistantMsgId = crypto.randomUUID();
 		const localConversationId = this.activeId;
@@ -538,7 +587,7 @@ export class ChatStore {
 				}
 			};
 
-			const tokenBatcher = createTokenBatcher((text) => {
+			const tokenBatcher = withMouthPulse((text) => {
 				const msgs = this.messages[this.activeId!] || [];
 				const msg = msgs.find((m) => m.id === assistantMsgId);
 				const updates: Partial<ChatMessage> = { content: (msg ? msg.content : '') + text };
@@ -546,7 +595,6 @@ export class ChatStore {
 					updates.status = undefined;
 				}
 				updateMessage(updates);
-				uiStore.setMoonState('speaking');
 			});
 
 			const decoder = new TextDecoder();
@@ -556,7 +604,7 @@ export class ChatStore {
 				while (true) {
 					const { done, value } = await reader.read();
 					if (done) {
-						uiStore.setMoonState('idle');
+						uiStore.setActivity('idle');
 						break;
 					}
 
@@ -585,18 +633,11 @@ export class ChatStore {
 									) {
 										startedConversation.title = data.conversationTitle;
 									}
-									let emotionLabel = 'neutral';
-									let moodScore = 0;
-									if (data.emotion) {
-										emotionLabel = data.emotion.primaryEmotion || 'neutral';
-										moodScore = data.emotion.moodScore ?? 0;
-										this.updateAvatarFromEmotion(data.emotion.primaryEmotion);
-									}
-									updateMessage({ emotionLabel, moodScore });
-									characterStore.activeCharacter.avatarState = 'speaking';
-									uiStore.setMoonState('speaking');
+									applyStartEmotion(data, updateMessage);
 								} else if (data.type === 'status') {
 									updateMessage({ status: data.message });
+									// Re-arm the auto-idle so long tool calls keep the moon thinking.
+									uiStore.setActivity('thinking');
 								} else if (data.type === 'token') {
 									tokenBatcher.push(data.content);
 								} else if (data.type === 'done') {
@@ -631,10 +672,10 @@ export class ChatStore {
 										conv.lastMoodScore = finalMoodScore;
 										conv.updatedAt = new SvelteDate().toISOString();
 									}
-									uiStore.setMoonState('idle');
+									uiStore.setActivity('idle');
 								} else if (data.type === 'error') {
 									this.error = data.error?.message || 'MOONDAY could not complete this reply.';
-									uiStore.setMoonState('idle');
+									uiStore.setActivity('idle');
 									return;
 								}
 							} catch {
@@ -662,11 +703,13 @@ export class ChatStore {
 				}
 			} finally {
 				tokenBatcher.flushNow();
+				// Flushing applies buffered text, which re-arms 'speaking'; the stream is over either way.
+				uiStore.setActivity('idle');
 				reader.releaseLock();
 				this.isStreaming = false;
 			}
 		} catch (err) {
-			uiStore.setMoonState('idle');
+			uiStore.setActivity('idle');
 			console.error('Chat request failed:', err);
 			this.error = err instanceof Error ? err.message : 'Unable to send message. Please try again.';
 		} finally {
@@ -696,8 +739,7 @@ export class ChatStore {
 		this.error = null;
 		this.saveToLocalStorage();
 
-		characterStore.activeCharacter.avatarState = 'thinking';
-		uiStore.setMoonState('thinking');
+		uiStore.setActivity('thinking');
 
 		const assistantMsgId = crypto.randomUUID();
 
@@ -751,15 +793,14 @@ export class ChatStore {
 				}
 			};
 
-			const tokenBatcher = createTokenBatcher((text) => {
-				const msgs = this.messages[this.activeId!] || [];
+			const tokenBatcher = withMouthPulse((text) => {
+				const msgs = this.messages[conversationId] || [];
 				const msg = msgs.find((m) => m.id === assistantMsgId);
 				const updates: Partial<ChatMessage> = { content: (msg ? msg.content : '') + text };
 				if (msg?.status) {
 					updates.status = undefined;
 				}
 				updateMessage(updates);
-				uiStore.setMoonState('speaking');
 			});
 
 			const decoder = new TextDecoder();
@@ -769,7 +810,7 @@ export class ChatStore {
 				while (true) {
 					const { done, value } = await reader.read();
 					if (done) {
-						uiStore.setMoonState('idle');
+						uiStore.setActivity('idle');
 						break;
 					}
 
@@ -786,18 +827,11 @@ export class ChatStore {
 							try {
 								const data = JSON.parse(jsonStr);
 								if (data.type === 'start') {
-									let emotionLabel = 'neutral';
-									let moodScore = 0;
-									if (data.emotion) {
-										emotionLabel = data.emotion.primaryEmotion || 'neutral';
-										moodScore = data.emotion.moodScore ?? 0;
-										this.updateAvatarFromEmotion(data.emotion.primaryEmotion);
-									}
-									updateMessage({ emotionLabel, moodScore });
-									characterStore.activeCharacter.avatarState = 'speaking';
-									uiStore.setMoonState('speaking');
+									applyStartEmotion(data, updateMessage);
 								} else if (data.type === 'status') {
 									updateMessage({ status: data.message });
+									// Re-arm the auto-idle so long tool calls keep the moon thinking.
+									uiStore.setActivity('thinking');
 								} else if (data.type === 'token') {
 									tokenBatcher.push(data.content);
 								} else if (data.type === 'done') {
@@ -816,10 +850,10 @@ export class ChatStore {
 										conv.lastMoodScore = finalMoodScore;
 										conv.updatedAt = new SvelteDate().toISOString();
 									}
-									uiStore.setMoonState('idle');
+									uiStore.setActivity('idle');
 								} else if (data.type === 'error') {
 									this.error = data.error?.message || 'MOONDAY could not complete this reply.';
-									uiStore.setMoonState('idle');
+									uiStore.setActivity('idle');
 									return;
 								}
 							} catch {
@@ -847,11 +881,13 @@ export class ChatStore {
 				}
 			} finally {
 				tokenBatcher.flushNow();
+				// Flushing applies buffered text, which re-arms 'speaking'; the stream is over either way.
+				uiStore.setActivity('idle');
 				reader.releaseLock();
 				this.isStreaming = false;
 			}
 		} catch (err) {
-			uiStore.setMoonState('idle');
+			uiStore.setActivity('idle');
 			console.error('Error during edit message streaming:', err);
 			const errorMessage = err instanceof Error ? err.message : 'Streaming interrupted.';
 			if (errorMessage === 'Message to edit not found') {
@@ -907,9 +943,7 @@ export class ChatStore {
 		this.isThinking = true;
 		this.error = null;
 
-		// Change avatar to listening, then thinking
-		characterStore.activeCharacter.avatarState = 'thinking';
-		uiStore.setMoonState('thinking');
+		uiStore.setActivity('thinking');
 
 		try {
 			// Call api route /api/chat
@@ -956,17 +990,21 @@ export class ChatStore {
 				}
 			};
 
-			updateMessage({ content: '', emotionLabel: undefined, moodScore: undefined });
+			updateMessage({
+				content: '',
+				emotionLabel: undefined,
+				moodScore: undefined,
+				emotionConfidence: undefined
+			});
 
-			const tokenBatcher = createTokenBatcher((text) => {
-				const msgs = this.messages[this.activeId!] || [];
+			const tokenBatcher = withMouthPulse((text) => {
+				const msgs = this.messages[conversationId] || [];
 				const msg = msgs.find((m) => m.id === assistantMsgId);
 				const updates: Partial<ChatMessage> = { content: (msg ? msg.content : '') + text };
 				if (msg?.status) {
 					updates.status = undefined;
 				}
 				updateMessage(updates);
-				uiStore.setMoonState('speaking');
 			});
 
 			const decoder = new TextDecoder();
@@ -976,7 +1014,7 @@ export class ChatStore {
 				while (true) {
 					const { done, value } = await reader.read();
 					if (done) {
-						uiStore.setMoonState('idle');
+						uiStore.setActivity('idle');
 						break;
 					}
 
@@ -993,18 +1031,11 @@ export class ChatStore {
 							try {
 								const data = JSON.parse(jsonStr);
 								if (data.type === 'start') {
-									let emotionLabel = 'neutral';
-									let moodScore = 0;
-									if (data.emotion) {
-										emotionLabel = data.emotion.primaryEmotion || 'neutral';
-										moodScore = data.emotion.moodScore ?? 0;
-										this.updateAvatarFromEmotion(data.emotion.primaryEmotion);
-									}
-									updateMessage({ emotionLabel, moodScore });
-									characterStore.activeCharacter.avatarState = 'speaking';
-									uiStore.setMoonState('speaking');
+									applyStartEmotion(data, updateMessage);
 								} else if (data.type === 'status') {
 									updateMessage({ status: data.message });
+									// Re-arm the auto-idle so long tool calls keep the moon thinking.
+									uiStore.setActivity('thinking');
 								} else if (data.type === 'token') {
 									tokenBatcher.push(data.content);
 								} else if (data.type === 'done') {
@@ -1023,10 +1054,10 @@ export class ChatStore {
 										conv.lastMoodScore = finalMoodScore;
 										conv.updatedAt = new SvelteDate().toISOString();
 									}
-									uiStore.setMoonState('idle');
+									uiStore.setActivity('idle');
 								} else if (data.type === 'error') {
 									this.error = data.error?.message || 'MOONDAY could not complete this reply.';
-									uiStore.setMoonState('idle');
+									uiStore.setActivity('idle');
 									return;
 								}
 							} catch {
@@ -1054,11 +1085,13 @@ export class ChatStore {
 				}
 			} finally {
 				tokenBatcher.flushNow();
+				// Flushing applies buffered text, which re-arms 'speaking'; the stream is over either way.
+				uiStore.setActivity('idle');
 				reader.releaseLock();
 				this.isStreaming = false;
 			}
 		} catch (err) {
-			uiStore.setMoonState('idle');
+			uiStore.setActivity('idle');
 			console.error('Reroll API error:', err);
 			this.error = err instanceof Error ? err.message : 'Streaming interrupted.';
 		} finally {
@@ -1066,37 +1099,6 @@ export class ChatStore {
 			this.isRerolling = false;
 			this.saveToLocalStorage();
 		}
-	}
-
-	updateAvatarFromEmotion(emotion: string | undefined) {
-		if (!emotion) {
-			characterStore.activeCharacter.avatarState = 'idle';
-			return;
-		}
-
-		const map: Record<string, 'happy' | 'concerned' | 'sleepy' | 'idle'> = {
-			happy: 'happy',
-			motivated: 'happy',
-			hopeful: 'happy',
-			calm: 'idle',
-			neutral: 'idle',
-			tired: 'sleepy',
-			confused: 'concerned',
-			anxious: 'concerned',
-			sad: 'concerned',
-			angry: 'concerned',
-			overwhelmed: 'concerned',
-			lonely: 'concerned'
-		};
-
-		characterStore.activeCharacter.avatarState = map[emotion] || 'idle';
-
-		// Reset to idle after some time if speaking
-		setTimeout(() => {
-			if (characterStore.activeCharacter.avatarState === 'speaking') {
-				characterStore.activeCharacter.avatarState = 'idle';
-			}
-		}, 3000);
 	}
 }
 

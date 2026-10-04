@@ -24,6 +24,7 @@ class MockSpeechSynthesisUtterance {
 	onstart: (() => void) | null = null;
 	onend: (() => void) | null = null;
 	onerror: ((event: { error: string }) => void) | null = null;
+	onboundary: ((event: { name: string; charLength?: number }) => void) | null = null;
 	constructor(text: string) {
 		this.text = text;
 	}
@@ -75,8 +76,10 @@ globalThis.SpeechSynthesisUtterance =
 	MockSpeechSynthesisUtterance as typeof SpeechSynthesisUtterance;
 
 describe('VoiceStore', () => {
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks();
+		const { uiStore } = await import('../lib/stores/ui.svelte');
+		uiStore.reset();
 		mockGetUserMedia = vi.fn().mockResolvedValue(mockStream);
 		Object.defineProperty(globalThis, 'navigator', {
 			configurable: true,
@@ -190,5 +193,25 @@ describe('VoiceStore', () => {
 		expect(utterance!.onerror).toBeDefined();
 		utterance!.onerror!({ error: 'canceled' });
 		expect(store.errorMessage).toBeNull();
+	});
+
+	it('pulses the moon mouth on speech word boundaries without an AudioContext', async () => {
+		expect(typeof (globalThis as { AudioContext?: unknown }).AudioContext).toBe('undefined');
+		const { VoiceStore } = await import('../lib/stores/voice.svelte');
+		const { uiStore } = await import('../lib/stores/ui.svelte');
+		const store = new VoiceStore();
+		store.speak('Hello there.');
+		const utterance = mockSpeechSynthesis.speak.mock.calls.at(-1)?.[0] as
+			MockSpeechSynthesisUtterance | undefined;
+		expect(utterance?.onboundary).toBeTypeOf('function');
+
+		const pulse = vi.spyOn(uiStore.mouth, 'pulse');
+		expect(() => utterance!.onboundary!({ name: 'word', charLength: 5 })).not.toThrow();
+		expect(pulse).toHaveBeenLastCalledWith(0.8);
+		expect(uiStore.mouth.sample()).toBeGreaterThan(0.5);
+
+		utterance!.onboundary!({ name: 'sentence' });
+		expect(pulse).toHaveBeenLastCalledWith(0.3);
+		pulse.mockRestore();
 	});
 });

@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
 	import { resolveRoute } from '$app/paths';
-	import AvatarMoon from '$lib/components/AvatarMoon.svelte';
+	import AvatarMoonStatic from '$lib/components/AvatarMoonStatic.svelte';
 	import { Home, RefreshCw } from 'lucide-svelte';
 
 	let retrying = $state(false);
@@ -42,7 +42,7 @@
 <div class="flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-10 text-center">
 	<div class="ambient-panel w-full max-w-md rounded-[2rem] p-8">
 		<div class="mx-auto mb-5 h-20 w-20">
-			<AvatarMoon />
+			<AvatarMoonStatic />
 		</div>
 
 		<span class="eyebrow">{copy.eyebrow}</span>

@@ -1,5 +1,7 @@
 import { browser } from '$app/environment';
 import { SvelteDate } from 'svelte/reactivity';
+import { emotionHex, isEmotionLabel } from '$lib/emotion/palette';
+import { uiStore } from './ui.svelte';
 
 export interface MoodLog {
 	id: string;
@@ -29,24 +31,80 @@ export const MOODS: {
 	label: MoodIconName;
 	icon: MoodIconName;
 	score: number;
-	color: string;
+	/** Palette colour for this emotion (see `$lib/emotion/palette`). */
+	hex: string;
 }[] = [
-	{ label: 'happy', icon: 'happy', score: 4, color: 'text-yellow-300 bg-yellow-300/10' },
-	{ label: 'motivated', icon: 'motivated', score: 5, color: 'text-cyan-300 bg-cyan-300/10' },
-	{ label: 'hopeful', icon: 'hopeful', score: 3, color: 'text-violet-300 bg-violet-300/10' },
-	{ label: 'calm', icon: 'calm', score: 2, color: 'text-teal-300 bg-teal-300/10' },
-	{ label: 'neutral', icon: 'neutral', score: 0, color: 'text-slate-300 bg-slate-300/10' },
-	{ label: 'tired', icon: 'tired', score: -1, color: 'text-amber-400 bg-amber-400/10' },
-	{ label: 'confused', icon: 'confused', score: -2, color: 'text-purple-300 bg-purple-300/10' },
-	{ label: 'anxious', icon: 'anxious', score: -3, color: 'text-orange-300 bg-orange-300/10' },
-	{ label: 'sad', icon: 'sad', score: -4, color: 'text-blue-300 bg-blue-300/10' },
-	{ label: 'lonely', icon: 'lonely', score: -3, color: 'text-indigo-300 bg-indigo-300/10' },
-	{ label: 'angry', icon: 'angry', score: -4, color: 'text-red-300 bg-red-300/10' },
+	{
+		label: 'happy',
+		icon: 'happy',
+		score: 4,
+		hex: emotionHex('happy')
+	},
+	{
+		label: 'motivated',
+		icon: 'motivated',
+		score: 5,
+		hex: emotionHex('motivated')
+	},
+	{
+		label: 'hopeful',
+		icon: 'hopeful',
+		score: 3,
+		hex: emotionHex('hopeful')
+	},
+	{
+		label: 'calm',
+		icon: 'calm',
+		score: 2,
+		hex: emotionHex('calm')
+	},
+	{
+		label: 'neutral',
+		icon: 'neutral',
+		score: 0,
+		hex: emotionHex('neutral')
+	},
+	{
+		label: 'tired',
+		icon: 'tired',
+		score: -1,
+		hex: emotionHex('tired')
+	},
+	{
+		label: 'confused',
+		icon: 'confused',
+		score: -2,
+		hex: emotionHex('confused')
+	},
+	{
+		label: 'anxious',
+		icon: 'anxious',
+		score: -3,
+		hex: emotionHex('anxious')
+	},
+	{
+		label: 'sad',
+		icon: 'sad',
+		score: -4,
+		hex: emotionHex('sad')
+	},
+	{
+		label: 'lonely',
+		icon: 'lonely',
+		score: -3,
+		hex: emotionHex('lonely')
+	},
+	{
+		label: 'angry',
+		icon: 'angry',
+		score: -4,
+		hex: emotionHex('angry')
+	},
 	{
 		label: 'overwhelmed',
 		icon: 'overwhelmed',
 		score: -5,
-		color: 'text-rose-300 bg-rose-300/10'
+		hex: emotionHex('overwhelmed')
 	}
 ];
 
@@ -109,6 +167,14 @@ export class MoodStore {
 			note: this.currentCheckIn.note,
 			createdAt: new SvelteDate().toISOString()
 		};
+
+		// The moon reflects a deliberate check-in right away, bypassing the affect hold.
+		if (isEmotionLabel(newLog.moodLabel)) {
+			uiStore.setAffect(
+				{ label: newLog.moodLabel, confidence: 1, moodScore: newLog.moodScore },
+				{ force: true }
+			);
+		}
 
 		this.logs = [newLog, ...this.logs];
 		if (browser) {

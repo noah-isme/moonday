@@ -28,6 +28,7 @@
 	} from 'lucide-svelte';
 
 	let scrollContainer = $state<HTMLDivElement | null>(null);
+	let threadContent = $state<HTMLDivElement | null>(null);
 	let drawerOpen = $state(false);
 	let historyPanelOpen = $state(true);
 	let clearChatDialogOpen = $state(false);
@@ -46,6 +47,19 @@
 		[...messages].reverse().find((message) => message.role === 'assistant')?.id
 	);
 	let isThinkingOrStreaming = $derived(chatStore.isThinking || chatStore.isStreaming);
+	let lastMessage = $derived(messages[messages.length - 1]);
+	// `isThinking` flips off as soon as the stream opens, before any token arrives. Keep
+	// the typing bubble up until the reply has content (or a status line) to show.
+	let emptyAssistantShellId = $derived(
+		chatStore.isStreaming &&
+			lastMessage?.role === 'assistant' &&
+			!lastMessage.content &&
+			!lastMessage.status
+			? lastMessage.id
+			: null
+	);
+	let awaitingFirstToken = $derived(chatStore.isThinking || emptyAssistantShellId !== null);
+	let hasConversationMessages = $derived(messages.some((message) => message.role !== 'system'));
 	let showStarterPrompts = $derived(
 		!chatStore.isThinking &&
 			!chatStore.isStreaming &&
@@ -162,6 +176,22 @@
 			hasCompletedInitialScroll = true;
 			scrollToBottom(behavior);
 		}
+	});
+
+	// Message rows use `content-visibility: auto` with a 160px size estimate, so the
+	// first pin to the bottom is computed against estimated heights. When the rows
+	// actually render they grow and the thread is left partway, with the top message
+	// cut off under the header. Re-pin whenever the content resizes while the reader
+	// is still following along (also covers late Markdown, fonts and images).
+	$effect(() => {
+		if (!threadContent || typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(() => {
+			if (stickToBottom && scrollContainer) {
+				scrollContainer.scrollTop = scrollContainer.scrollHeight;
+			}
+		});
+		observer.observe(threadContent);
+		return () => observer.disconnect();
 	});
 
 	// Webfonts land after the first paint and change line metrics, so the list can
@@ -293,9 +323,7 @@
 	let activeCompanionName = $derived(characterStore.activeCharacter.name);
 </script>
 
-<div
-	class="relative flex h-[calc(100dvh-140px)] min-h-0 flex-1 flex-col gap-4 overflow-hidden md:h-[calc(100dvh-40px)] md:flex-row"
->
+<div class="relative flex min-h-0 flex-1 flex-col gap-4 overflow-hidden md:flex-row">
 	<input id="conversation-history-toggle" type="checkbox" class="peer sr-only xl:hidden" />
 
 	{#if historyPanelOpen}
@@ -309,46 +337,19 @@
 
 	<!-- Center Chat Message Window -->
 	<div
-		class="ambient-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[2rem] p-3 md:p-5"
+		class="ambient-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-none border-x-0 border-t-0 p-3 md:rounded-[2rem] md:border-x md:border-t md:p-5"
 	>
 		<!-- Chat header -->
-		<header class="mb-3 flex items-center justify-between gap-3 px-1 pb-3 select-none">
-			<div class="flex min-w-0 items-center gap-3">
-				<div class="h-10 w-10 shrink-0">
-					<AvatarMoon state={uiStore.moonState} />
-				</div>
-				<div class="min-w-0">
-					<h2 class="font-display truncate text-base font-semibold text-soft-white md:text-lg">
-						{activeConv?.title || `Chatting with ${activeCompanionName}`}
-					</h2>
-					<div class="mt-1 flex items-center gap-2 text-xs text-slate-gray">
-						<span
-							class="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-glow shadow-[0_0_9px_var(--color-cyan-glow)]"
-							aria-hidden="true"
-						></span>
-						<span class="truncate">{activeCompanionName}</span>
-						<span aria-hidden="true">·</span>
-						<span class="capitalize">{uiStore.moonState}</span>
-						<label class="sr-only" for="response-language">Response language</label>
-						<select
-							id="response-language"
-							value={settingsStore.responseLanguage}
-							onchange={(event) =>
-								settingsStore.setResponseLanguage(
-									(event.currentTarget as HTMLSelectElement).value as 'auto' | 'en' | 'id'
-								)}
-							class="max-w-24 rounded-full border border-cyan-glow/12 bg-deep-navy/55 px-2 py-1 text-xs text-pale-silver"
-							title="Response language"
-						>
-							<option value="auto">Auto language</option>
-							<option value="en">English</option>
-							<option value="id">Bahasa Indonesia</option>
-						</select>
-					</div>
-				</div>
+		<header
+			class="mb-2 grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-1 pb-2 select-none md:mb-3 md:pb-3"
+		>
+			<div class="row-span-2 h-11 w-11 shrink-0 md:h-14 md:w-14">
+				<AvatarMoon detail="compact" />
 			</div>
-
-			<div class="flex shrink-0 items-center gap-1">
+			<h2 class="font-display min-w-0 truncate text-base font-semibold text-soft-white md:text-lg">
+				{activeConv?.title || `Chatting with ${activeCompanionName}`}
+			</h2>
+			<div class="flex shrink-0 items-center justify-end gap-1">
 				<!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
 				<label
 					for="conversation-history-toggle"
@@ -360,7 +361,7 @@
 							setHistoryDrawer(true);
 						}
 					}}
-					class="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-gray hover:bg-white/6 xl:hidden"
+					class="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-gray hover:bg-white/6 md:h-9 md:w-9 xl:hidden"
 					title="Open conversation history"
 					aria-label="Open conversation history"
 				>
@@ -395,7 +396,7 @@
 				<button
 					type="button"
 					onclick={() => settingsStore.toggleVoiceOutput()}
-					class="icon-button {settingsStore.voiceOutputEnabled
+					class="icon-button h-11 w-11 md:h-9 md:w-9 {settingsStore.voiceOutputEnabled
 						? 'text-cyan-glow'
 						: 'text-slate-gray'}"
 					title={settingsStore.voiceOutputEnabled ? 'Mute MOONDAY voice' : 'Enable MOONDAY voice'}
@@ -413,13 +414,42 @@
 				<button
 					type="button"
 					onclick={() => (drawerOpen = !drawerOpen)}
-					class="icon-button text-slate-gray"
+					class="icon-button h-11 w-11 text-slate-gray md:h-9 md:w-9"
 					title="Open companion context"
 					aria-label="Open companion context"
 					aria-expanded={drawerOpen}
 				>
 					<Settings2 size={18} aria-hidden="true" />
 				</button>
+			</div>
+
+			<p class="flex min-w-0 items-center gap-2 text-xs text-slate-gray">
+				<span
+					class="h-1.5 w-1.5 shrink-0 rounded-full bg-moon-amber shadow-[0_0_9px_var(--color-moon-amber)]"
+					aria-hidden="true"
+				></span>
+				<!-- The name ellipsizes first so the activity label always stays visible. -->
+				<span class="flex min-w-0 {uiStore.activity === 'speaking' ? 'text-moon-amber' : ''}">
+					<span class="truncate">{activeCompanionName}</span>
+					<span class="shrink-0 whitespace-pre">{` · ${uiStore.activityLabel}`}</span>
+				</span>
+			</p>
+			<div class="justify-self-end">
+				<label class="sr-only" for="response-language">Response language</label>
+				<select
+					id="response-language"
+					value={settingsStore.responseLanguage}
+					onchange={(event) =>
+						settingsStore.setResponseLanguage(
+							(event.currentTarget as HTMLSelectElement).value as 'auto' | 'en' | 'id'
+						)}
+					class="select-dark min-h-11 py-1 text-xs md:min-h-9"
+					title="Response language"
+				>
+					<option value="auto">Auto language</option>
+					<option value="en">English</option>
+					<option value="id">Bahasa Indonesia</option>
+				</select>
 			</div>
 		</header>
 
@@ -544,119 +574,123 @@
 		<div
 			bind:this={scrollContainer}
 			onscroll={handleMessagesScroll}
-			class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1"
+			class="min-h-0 flex-1 scroll-pt-2 overflow-y-auto overscroll-contain px-1 pt-2"
 		>
-			{#if activeConv && chatStore.hasOlderMessages[activeConv.id]}
-				<div class="flex justify-center py-3">
-					<button
-						type="button"
-						onclick={loadEarlierMessages}
-						disabled={chatStore.loadingOlderConversationId === activeConv.id ||
-							chatStore.isStreaming ||
-							chatStore.isThinking}
-						class="rounded-full border border-cyan-glow/15 bg-deep-navy/50 px-4 py-2 text-xs font-semibold text-pale-silver transition-colors hover:border-cyan-glow/40 hover:text-soft-white disabled:cursor-wait disabled:opacity-60"
-					>
-						{chatStore.loadingOlderConversationId === activeConv.id
-							? 'Loading earlier messages…'
-							: 'Load earlier messages'}
-					</button>
-				</div>
-			{/if}
-			{#if showDailyContinuity}
-				<div class="dark-section mx-auto mb-4 max-w-lg rounded-2xl p-4 text-center">
-					<p class="text-xs font-semibold text-pale-silver">A new day, a gentle choice</p>
-					<p class="mt-1 text-xs text-slate-gray">
-						{dailyContinuity?.prompt}
-					</p>
-					<div class="mt-3 flex flex-wrap justify-center gap-2 text-xs">
+			<div bind:this={threadContent}>
+				{#if activeConv && chatStore.hasOlderMessages[activeConv.id]}
+					<div class="flex justify-center py-3">
 						<button
 							type="button"
-							onclick={() =>
-								handleSend(dailyContinuity?.prompt || 'Let’s continue where we left off.')}
-							class="rounded-lg border border-slate-gray/15 px-2.5 py-1.5 text-pale-silver hover:border-cyan-glow/50"
-							>Continue</button
+							onclick={loadEarlierMessages}
+							disabled={chatStore.loadingOlderConversationId === activeConv.id ||
+								chatStore.isStreaming ||
+								chatStore.isThinking}
+							class="rounded-full border border-cyan-glow/15 bg-deep-navy/50 px-4 py-2 text-xs font-semibold text-pale-silver transition-colors hover:border-cyan-glow/40 hover:text-soft-white disabled:cursor-wait disabled:opacity-60"
 						>
-						<button
-							type="button"
-							onclick={() => handleSend('Help me reflect on yesterday before I begin today.')}
-							class="rounded-lg border border-slate-gray/15 px-2.5 py-1.5 text-pale-silver hover:border-cyan-glow/50"
-							>Reflect</button
-						>
-						<button
-							type="button"
-							onclick={() => (dailyPromptDismissed = true)}
-							class="rounded-lg px-2.5 py-1.5 text-slate-gray hover:text-pale-silver"
-							>Start fresh</button
-						>
+							{chatStore.loadingOlderConversationId === activeConv.id
+								? 'Loading earlier messages…'
+								: 'Load earlier messages'}
+						</button>
 					</div>
-				</div>
-			{/if}
-			{#each messages as msg (msg.id)}
-				{#if msg.role !== 'system'}
-					<ChatBubble
-						message={msg}
-						characterName={activeCompanionName}
-						isLastAssistant={msg.id === lastAssistantId}
-					/>
 				{/if}
-			{:else}
-				<div
-					class="h-full flex flex-col items-center justify-center text-center p-6 select-none opacity-40"
-				>
-					<div class="mb-3 h-12 w-12"><AvatarMoon /></div>
-					<p class="font-display text-sm font-semibold">Your side of the story?</p>
-					<p class="mt-1 max-w-xs text-xs">Start anywhere. Messy thoughts are fully supported.</p>
-				</div>
-			{/each}
-
-			{#if showStarterPrompts}
-				<div class="max-w-lg mx-auto w-full px-2 pb-6 pt-3 text-center">
-					<p class="font-display text-sm font-semibold text-pale-silver">Need an opening line?</p>
-					<p class="mt-1 text-xs text-slate-gray">Borrow one. I won’t tell.</p>
-					<div class="grid gap-2 mt-4 text-left">
-						{#each starterPrompts as prompt (prompt)}
+				{#if showDailyContinuity}
+					<div class="dark-section mx-auto mb-4 max-w-lg rounded-2xl p-4 text-center">
+						<p class="text-xs font-semibold text-pale-silver">A new day, a gentle choice</p>
+						<p class="mt-1 text-xs text-slate-gray">
+							{dailyContinuity?.prompt}
+						</p>
+						<div class="mt-3 flex flex-wrap justify-center gap-2 text-xs">
 							<button
 								type="button"
-								onclick={() => handleSend(prompt)}
-								class="dark-section w-full cursor-pointer rounded-2xl px-4 py-3 text-sm text-pale-silver transition-colors hover:border-cyan-glow/35 hover:bg-cyan-glow/8"
+								onclick={() =>
+									handleSend(dailyContinuity?.prompt || 'Let’s continue where we left off.')}
+								class="rounded-lg border border-slate-gray/15 px-2.5 py-1.5 text-pale-silver hover:border-cyan-glow/50"
+								>Continue</button
 							>
-								{prompt}
-							</button>
-						{/each}
-						<button
-							type="button"
-							onclick={() => (coViewerOpen = true)}
-							class="w-full cursor-pointer rounded-2xl border border-violet-glow/25 bg-violet-glow/8 px-4 py-3 text-sm text-pale-silver transition-colors hover:bg-violet-glow/15"
-							>Bring me some internet drama</button
-						>
+							<button
+								type="button"
+								onclick={() => handleSend('Help me reflect on yesterday before I begin today.')}
+								class="rounded-lg border border-slate-gray/15 px-2.5 py-1.5 text-pale-silver hover:border-cyan-glow/50"
+								>Reflect</button
+							>
+							<button
+								type="button"
+								onclick={() => (dailyPromptDismissed = true)}
+								class="rounded-lg px-2.5 py-1.5 text-slate-gray hover:text-pale-silver"
+								>Start fresh</button
+							>
+						</div>
 					</div>
-				</div>
-			{/if}
+				{/if}
+				{#if !hasConversationMessages && !awaitingFirstToken}
+					<div class="mx-auto max-w-lg px-4 pt-8 pb-2 text-center select-none">
+						<p class="font-display text-lg font-semibold text-soft-white">
+							Hi, I’m {activeCompanionName}. What’s on your mind?
+						</p>
+						<p class="mt-1 text-sm text-slate-gray">
+							Start anywhere. Messy thoughts are fully supported.
+						</p>
+					</div>
+				{/if}
+				{#each messages as msg (msg.id)}
+					{#if msg.role !== 'system' && msg.id !== emptyAssistantShellId}
+						<ChatBubble
+							message={msg}
+							characterName={activeCompanionName}
+							isLastAssistant={msg.id === lastAssistantId}
+						/>
+					{/if}
+				{/each}
 
-			<!-- Thinking Bubbles -->
-			{#if chatStore.isThinking}
-				<div class="flex w-full my-4 justify-start animate-pulse">
-					<div class="max-w-[70%] flex flex-col gap-1">
-						<div class="px-1 text-xs text-slate-gray select-none">
-							<span class="font-medium text-pale-silver">{activeCompanionName}</span>
-							<span>is thinking...</span>
-						</div>
-						<div
-							class="dark-section flex items-center gap-1 rounded-2xl rounded-tl-none px-4 py-3 text-sm text-slate-gray"
-						>
-							<span class="w-2 h-2 rounded-full bg-slate-gray/40 animate-bounce"></span>
-							<span
-								class="w-2 h-2 rounded-full bg-slate-gray/40 animate-bounce"
-								style="animation-delay: 0.15s"
-							></span>
-							<span
-								class="w-2 h-2 rounded-full bg-slate-gray/40 animate-bounce"
-								style="animation-delay: 0.3s"
-							></span>
+				{#if showStarterPrompts}
+					<div class="max-w-lg mx-auto w-full px-2 pb-6 pt-3 text-center">
+						<p class="font-display text-sm font-semibold text-pale-silver">Need an opening line?</p>
+						<p class="mt-1 text-xs text-slate-gray">Borrow one. I won’t tell.</p>
+						<div class="grid gap-2 mt-4 text-left">
+							{#each starterPrompts as prompt (prompt)}
+								<button
+									type="button"
+									onclick={() => handleSend(prompt)}
+									class="dark-section w-full cursor-pointer rounded-2xl px-4 py-3 text-sm text-pale-silver transition-colors hover:border-cyan-glow/35 hover:bg-cyan-glow/8"
+								>
+									{prompt}
+								</button>
+							{/each}
+							<button
+								type="button"
+								onclick={() => (coViewerOpen = true)}
+								class="w-full cursor-pointer rounded-2xl border border-violet-glow/25 bg-violet-glow/8 px-4 py-3 text-sm text-pale-silver transition-colors hover:bg-violet-glow/15"
+								>Bring me some internet drama</button
+							>
 						</div>
 					</div>
-				</div>
-			{/if}
+				{/if}
+
+				<!-- Thinking Bubbles -->
+				{#if awaitingFirstToken}
+					<div class="my-4 flex w-full animate-pulse justify-start" aria-live="polite">
+						<div class="max-w-[70%] flex flex-col gap-1">
+							<div class="px-1 text-xs text-slate-gray select-none">
+								<span class="font-medium text-moon-amber/90">{activeCompanionName}</span>
+								<span>is thinking...</span>
+							</div>
+							<div
+								class="dark-section flex items-center gap-1 rounded-2xl rounded-tl-none px-4 py-3 text-sm text-slate-gray"
+							>
+								<span class="w-2 h-2 rounded-full bg-slate-gray/40 animate-bounce"></span>
+								<span
+									class="w-2 h-2 rounded-full bg-slate-gray/40 animate-bounce"
+									style="animation-delay: 0.15s"
+								></span>
+								<span
+									class="w-2 h-2 rounded-full bg-slate-gray/40 animate-bounce"
+									style="animation-delay: 0.3s"
+								></span>
+							</div>
+						</div>
+					</div>
+				{/if}
+			</div>
 		</div>
 
 		<!-- Chat Input Area -->
@@ -708,7 +742,7 @@
 					setHistoryDrawer(false);
 				}
 			}}
-			class="absolute right-3 top-3 z-10 inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-gray hover:bg-white/6"
+			class="absolute top-3 right-3 z-10 inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-gray hover:bg-white/6 md:h-9 md:w-9"
 			title="Close conversation history"
 			aria-label="Close conversation history"
 		>
@@ -728,7 +762,7 @@
 				<button
 					type="button"
 					onclick={() => (drawerOpen = false)}
-					class="icon-button text-slate-gray"
+					class="icon-button h-11 w-11 text-slate-gray md:h-9 md:w-9"
 					title="Close companion context"
 					aria-label="Close companion context"
 				>

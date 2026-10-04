@@ -1,5 +1,6 @@
 import { browser } from '$app/environment';
 import { settingsStore } from './settings.svelte';
+import { uiStore } from './ui.svelte';
 
 const MAX_LOCAL_SPEECH_CHARACTERS = 2_000;
 const MAX_LOCAL_SPEECH_CHUNK_CHARACTERS = 280;
@@ -362,6 +363,14 @@ export class VoiceStore {
 		utterance.onstart = () => {
 			this.isSpeaking = true;
 			this.errorMessage = fallbackNotice;
+		};
+
+		// Word boundaries drive the moon's mouth. Speaking state itself is bridged from
+		// `isSpeaking` in the layout, so it is not mirrored here.
+		utterance.onboundary = (event: SpeechSynthesisEvent) => {
+			uiStore.mouth.pulse(
+				event.name === 'word' ? 0.55 + Math.min(0.35, (event.charLength ?? 4) * 0.05) : 0.3
+			);
 		};
 
 		utterance.onend = () => {

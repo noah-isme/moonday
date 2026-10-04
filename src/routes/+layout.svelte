@@ -11,6 +11,7 @@
 	import { characterStore } from '$lib/stores/character.svelte';
 	import { navigating, page } from '$app/state';
 	import { uiStore } from '$lib/stores/ui.svelte';
+	import { voiceStore } from '$lib/stores/voice.svelte';
 	import { resolveRoute } from '$app/paths';
 	import {
 		Bookmark,
@@ -66,6 +67,17 @@
 	// is actually rendered so assistive tech is not told we have arrived early.
 	let highlightPath = $derived(pendingPath ?? currentPath);
 
+	// Home and chat mount their own live moon (hero / chat header). Everywhere else the
+	// shell provides it, so exactly one animated moon is ever on screen.
+	let routeHasOwnMoon = $derived(currentPath === '/' || currentPath.startsWith('/chat'));
+	let isChatRoute = $derived(currentPath.startsWith('/chat'));
+
+	// One-way bridge: the voice store owns mic/TTS state; the moon only mirrors it.
+	$effect(() => {
+		uiStore.setMicListening(voiceStore.isListening);
+		uiStore.setVoiceSpeaking(voiceStore.isSpeaking);
+	});
+
 	function matchesRoute(path: string, href: string) {
 		return path === href || (href !== '/' && path.startsWith(href));
 	}
@@ -97,7 +109,7 @@
 				>MOONDAY</span
 			>
 			<span
-				class="rounded-full border border-cyan-glow/20 bg-cyan-glow/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-cyan-glow"
+				class="rounded-full border border-cyan-glow/20 bg-cyan-glow/10 px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-cyan-glow"
 				>online</span
 			>
 		</div>
@@ -106,10 +118,12 @@
 		<div
 			class="dark-section my-4 flex flex-col items-center justify-center rounded-[2rem] px-3 py-4"
 		>
-			<div class="w-28 h-28 flex items-center justify-center">
-				<AvatarMoon state={uiStore.moonState} />
-			</div>
-			<div class="mt-4 text-center">
+			{#if !routeHasOwnMoon}
+				<div class="flex h-28 w-28 items-center justify-center">
+					<AvatarMoon />
+				</div>
+			{/if}
+			<div class="text-center {routeHasOwnMoon ? '' : 'mt-4'}">
 				<span class="eyebrow block">Companion</span>
 				<span class="text-sm font-bold text-soft-white">{characterStore.activeCharacter.name}</span>
 				<span
@@ -118,7 +132,7 @@
 					<span
 						class="h-1.5 w-1.5 rounded-full bg-cyan-glow shadow-[0_0_10px_var(--color-cyan-glow)]"
 					></span>
-					{uiStore.moonState}
+					{uiStore.activityLabel}
 				</span>
 			</div>
 		</div>
@@ -155,7 +169,7 @@
 
 	<!-- Mobile Header Bar -->
 	<header
-		class="z-40 flex items-center justify-between border-b border-cyan-glow/10 bg-[#081f1e]/90 px-5 py-4 backdrop-blur-xl select-none md:hidden"
+		class="z-40 flex h-14 shrink-0 items-center justify-between border-b border-cyan-glow/10 bg-[#081f1e]/90 px-4 backdrop-blur-xl select-none md:hidden"
 	>
 		<div class="flex items-center gap-2">
 			<span class="font-display text-lg font-extrabold tracking-[0.08em] text-soft-white"
@@ -166,20 +180,24 @@
 			<span class="text-xs font-semibold text-slate-gray capitalize"
 				>{characterStore.activeCharacter.name}</span
 			>
-			<div class="w-10 h-10">
-				<AvatarMoon state={uiStore.moonState} />
-			</div>
+			{#if !routeHasOwnMoon}
+				<div class="h-10 w-10 shrink-0">
+					<AvatarMoon detail="compact" />
+				</div>
+			{/if}
 		</div>
 	</header>
 
 	<!-- Main App Content Area -->
 	<main
-		class="relative z-[1] flex min-h-0 flex-1 flex-col overflow-y-auto pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-0"
+		class="relative z-[1] flex min-h-0 flex-1 flex-col overflow-y-auto md:pb-0 {isChatRoute
+			? 'pb-[calc(4rem+env(safe-area-inset-bottom))]'
+			: 'pb-[calc(5.5rem+env(safe-area-inset-bottom))]'}"
 	>
 		<div
-			class="mx-auto flex min-h-0 w-full flex-1 flex-col p-4 sm:p-6 {currentPath.startsWith('/chat')
-				? 'max-w-[1800px] md:p-5'
-				: 'max-w-5xl md:p-8'}"
+			class="mx-auto flex min-h-0 w-full flex-1 flex-col {isChatRoute
+				? 'max-w-[1800px] p-0 md:p-5'
+				: 'max-w-4xl px-4 py-4 sm:px-6 md:px-8 md:py-8'}"
 		>
 			{@render children()}
 		</div>
