@@ -17,7 +17,10 @@ export default defineConfig({
 		baseURL: playwrightBaseUrl,
 		trace: 'on-first-retry',
 		screenshot: 'only-on-failure',
-		actionTimeout: 10000
+		actionTimeout: 10000,
+		// `reducedMotion` is only honoured inside `contextOptions`; a top-level
+		// `use.reducedMotion` is silently ignored. Freezes the moon's rAF loop.
+		contextOptions: { reducedMotion: 'reduce' }
 	},
 	expect: {
 		toHaveScreenshot: {
