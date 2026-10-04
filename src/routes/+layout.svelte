@@ -12,6 +12,9 @@
 	import { navigating, page } from '$app/state';
 	import { uiStore } from '$lib/stores/ui.svelte';
 	import { voiceStore } from '$lib/stores/voice.svelte';
+	import { settingsStore } from '$lib/stores/settings.svelte';
+	import { applyTheme, resolveTheme } from '$lib/theme/theme';
+	import AppServices from '$lib/components/AppServices.svelte';
 	import { resolveRoute } from '$app/paths';
 	import {
 		Bookmark,
@@ -78,6 +81,19 @@
 		uiStore.setVoiceSpeaking(voiceStore.isSpeaking);
 	});
 
+	// Theme: re-resolve whenever the preference changes; while following the system,
+	// also react to the OS flipping between light and dark.
+	$effect(() => {
+		const pref = settingsStore.theme;
+		const mq = window.matchMedia('(prefers-color-scheme: light)');
+		applyTheme(document, resolveTheme(pref, mq.matches));
+		if (pref !== 'system') return;
+		const onChange = (e: MediaQueryListEvent) =>
+			applyTheme(document, resolveTheme(pref, e.matches));
+		mq.addEventListener('change', onChange);
+		return () => mq.removeEventListener('change', onChange);
+	});
+
 	function matchesRoute(path: string, href: string) {
 		return path === href || (href !== '/' && path.startsWith(href));
 	}
@@ -101,7 +117,7 @@
 
 	<!-- Left Sidebar (Desktop) -->
 	<aside
-		class="relative z-10 hidden w-[220px] flex-shrink-0 flex-col border-r border-cyan-glow/10 bg-[#081f1e]/82 p-5 backdrop-blur-xl select-none md:flex"
+		class="relative z-10 hidden w-[220px] flex-shrink-0 flex-col border-r border-cyan-glow/10 bg-surface-sunken/80 p-5 backdrop-blur-xl select-none md:flex"
 	>
 		<!-- App Brand Header -->
 		<div class="mb-6 flex items-center gap-2">
@@ -146,8 +162,8 @@
 					href={resolveRoute(item.href)}
 					aria-current={isActive ? 'page' : undefined}
 					class="group flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all duration-300 {isHighlighted
-						? 'border border-cyan-glow/20 bg-cyan-glow/12 text-cyan-glow shadow-[0_0_24px_rgba(103,230,210,0.08)]'
-						: 'border border-transparent text-pale-silver hover:bg-white/5 hover:text-soft-white'}"
+						? 'border border-cyan-glow/20 bg-cyan-glow/12 text-cyan-glow shadow-[0_0_24px_color-mix(in_srgb,var(--color-glow-cyan)_8%,transparent)]'
+						: 'border border-transparent text-pale-silver hover:bg-soft-white/5 hover:text-soft-white'}"
 				>
 					<item.Icon
 						size={16}
@@ -169,7 +185,7 @@
 
 	<!-- Mobile Header Bar -->
 	<header
-		class="z-40 flex h-14 shrink-0 items-center justify-between border-b border-cyan-glow/10 bg-[#081f1e]/90 px-4 backdrop-blur-xl select-none md:hidden"
+		class="z-40 flex h-14 shrink-0 items-center justify-between border-b border-cyan-glow/10 bg-surface-sunken/90 px-4 backdrop-blur-xl select-none md:hidden"
 	>
 		<div class="flex items-center gap-2">
 			<span class="font-display text-lg font-extrabold tracking-[0.08em] text-soft-white"
@@ -232,7 +248,7 @@
 
 	<!-- Mobile Bottom Navigation Bar -->
 	<nav
-		class="fixed right-0 bottom-0 left-0 z-40 flex h-[calc(4rem+env(safe-area-inset-bottom))] items-center justify-around border-t border-cyan-glow/10 bg-[#081f1e]/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl select-none md:hidden"
+		class="fixed right-0 bottom-0 left-0 z-40 flex h-[calc(4rem+env(safe-area-inset-bottom))] items-center justify-around border-t border-cyan-glow/10 bg-surface-sunken/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl select-none md:hidden"
 	>
 		{#each navItems as item (item.href)}
 			{@const isActive = matchesRoute(currentPath, item.href)}
@@ -250,6 +266,8 @@
 			</a>
 		{/each}
 	</nav>
+
+	<AppServices />
 </div>
 
 <style>

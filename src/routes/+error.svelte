@@ -62,7 +62,7 @@
 
 			<a
 				href={resolveRoute('/')}
-				class="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-glow/15 px-4 py-2.5 text-sm font-semibold text-pale-silver transition-all duration-300 hover:bg-white/5 hover:text-soft-white active:scale-[0.98]"
+				class="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-glow/15 px-4 py-2.5 text-sm font-semibold text-pale-silver transition-all duration-300 hover:bg-soft-white/5 hover:text-soft-white active:scale-[0.98]"
 			>
 				<Home size={16} aria-hidden="true" />
 				Back to Home

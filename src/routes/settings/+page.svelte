@@ -29,10 +29,39 @@
 		ai: false,
 		voice: false,
 		continuity: false,
+		safety: false,
+		appearance: false,
+		data: false,
 		privacy: false
 	});
 
+	let notificationsAvailable = $state(false);
+	let reminderBlocked = $state(false);
+
+	async function toggleReminders() {
+		if (settingsStore.checkInRemindersEnabled) {
+			settingsStore.setCheckInRemindersEnabled(false);
+			reminderBlocked = false;
+			return;
+		}
+		if (typeof Notification === 'undefined') return;
+		let result: NotificationPermission;
+		try {
+			result = await Notification.requestPermission();
+		} catch {
+			result = 'denied';
+		}
+		if (result === 'granted') {
+			reminderBlocked = false;
+			settingsStore.setCheckInRemindersEnabled(true);
+		} else {
+			reminderBlocked = true;
+			settingsStore.setCheckInRemindersEnabled(false);
+		}
+	}
+
 	onMount(() => {
+		notificationsAvailable = typeof Notification !== 'undefined';
 		if (window.matchMedia('(min-width: 768px)').matches) {
 			expandedSections = {
 				profile: true,
@@ -40,6 +69,9 @@
 				ai: true,
 				voice: true,
 				continuity: true,
+				safety: true,
+				appearance: true,
+				data: true,
 				privacy: true
 			};
 		}
@@ -223,7 +255,7 @@
 	<!-- User Profile Section -->
 	<details
 		bind:open={expandedSections.profile}
-		class="settings-section bg-[#141b2b] border border-[rgba(255,255,255,0.05)] rounded-3xl p-5 md:p-6 shadow-xl"
+		class="settings-section bg-surface-raised border border-border-subtle rounded-3xl p-5 md:p-6 shadow-xl"
 	>
 		<summary class="flex items-center justify-between gap-3 cursor-pointer">
 			<span class="text-sm font-bold text-soft-white uppercase tracking-wider">User Profile</span>
@@ -286,7 +318,7 @@
 							name="name"
 							disabled={isSubmitting}
 							value={form?.values?.name ?? data.profile.name}
-							class="w-full p-3 text-xs bg-[#141b2b] border border-[rgba(255,255,255,0.05)] rounded-xl text-soft-white focus:outline-none focus:ring-2 focus:ring-violet-glow/50 focus:border-violet-glow disabled:opacity-55 transition-all"
+							class="w-full p-3 text-xs bg-surface-raised border border-border-subtle rounded-xl text-soft-white focus:outline-none focus:ring-2 focus:ring-violet-glow/50 focus:border-violet-glow disabled:opacity-55 transition-all"
 							placeholder="Noah"
 						/>
 						{#if form?.error?.name}
@@ -304,7 +336,7 @@
 							name="occupation"
 							disabled={isSubmitting}
 							value={form?.values?.occupation ?? data.profile.occupation ?? ''}
-							class="w-full p-3 text-xs bg-[#141b2b] border border-[rgba(255,255,255,0.05)] rounded-xl text-soft-white focus:outline-none focus:ring-2 focus:ring-violet-glow/50 focus:border-violet-glow disabled:opacity-55 transition-all"
+							class="w-full p-3 text-xs bg-surface-raised border border-border-subtle rounded-xl text-soft-white focus:outline-none focus:ring-2 focus:ring-violet-glow/50 focus:border-violet-glow disabled:opacity-55 transition-all"
 							placeholder="Software Architect"
 						/>
 						{#if form?.error?.occupation}
@@ -322,7 +354,7 @@
 						rows="3"
 						disabled={isSubmitting}
 						value={form?.values?.bio ?? data.profile.bio ?? ''}
-						class="w-full p-3 text-xs bg-[#141b2b] border border-[rgba(255,255,255,0.05)] rounded-xl text-soft-white focus:outline-none focus:ring-2 focus:ring-violet-glow/50 focus:border-violet-glow disabled:opacity-55 transition-all resize-none"
+						class="w-full p-3 text-xs bg-surface-raised border border-border-subtle rounded-xl text-soft-white focus:outline-none focus:ring-2 focus:ring-violet-glow/50 focus:border-violet-glow disabled:opacity-55 transition-all resize-none"
 						placeholder="Senior Software Architect..."></textarea>
 					{#if form?.error?.bio}
 						<span class="text-xs text-soft-red font-semibold">{form.error.bio[0]}</span>
@@ -534,6 +566,91 @@
 		</div>
 	</details>
 
+	<!-- Safety -->
+	<details
+		bind:open={expandedSections.safety}
+		class="settings-section bg-surface-raised border border-border-subtle rounded-3xl p-5 md:p-6 shadow-xl"
+	>
+		<summary class="flex items-center justify-between gap-3 cursor-pointer">
+			<span class="text-sm font-bold text-soft-white uppercase tracking-wider">Safety</span>
+			<svg
+				class="settings-chevron w-4 h-4 text-slate-gray"
+				viewBox="0 0 20 20"
+				fill="none"
+				aria-hidden="true"
+			>
+				<path
+					d="m5 7.5 5 5 5-5"
+					stroke="currentColor"
+					stroke-width="1.8"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+				/>
+			</svg>
+		</summary>
+		<div class="pt-3 space-y-4">
+			<label class="block text-xs text-slate-gray" for="local-emergency-number"
+				>Local emergency number</label
+			>
+			<input
+				id="local-emergency-number"
+				type="text"
+				inputmode="tel"
+				maxlength="24"
+				autocomplete="off"
+				value={settingsStore.localEmergencyNumber}
+				oninput={(event) =>
+					settingsStore.setLocalEmergencyNumber((event.currentTarget as HTMLInputElement).value)}
+				class="w-full p-3 text-sm bg-surface-raised border border-border-subtle rounded-xl text-soft-white focus:outline-none focus:ring-2 focus:ring-violet-glow/50 focus:border-violet-glow transition-all"
+			/>
+			<p class="text-xs text-slate-gray">
+				Shown on the support card if MOONDAY notices you might be in danger. Leave empty to show
+				generic wording.
+			</p>
+		</div>
+	</details>
+
+	<!-- Appearance -->
+	<details
+		bind:open={expandedSections.appearance}
+		class="settings-section bg-surface-raised border border-border-subtle rounded-3xl p-5 md:p-6 shadow-xl"
+	>
+		<summary class="flex items-center justify-between gap-3 cursor-pointer">
+			<span class="text-sm font-bold text-soft-white uppercase tracking-wider">Appearance</span>
+			<svg
+				class="settings-chevron w-4 h-4 text-slate-gray"
+				viewBox="0 0 20 20"
+				fill="none"
+				aria-hidden="true"
+			>
+				<path
+					d="m5 7.5 5 5 5-5"
+					stroke="currentColor"
+					stroke-width="1.8"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+				/>
+			</svg>
+		</summary>
+		<div class="pt-3 space-y-4">
+			<label class="block text-xs text-slate-gray"
+				>Theme
+				<select
+					value={settingsStore.theme}
+					onchange={(event) =>
+						settingsStore.setTheme(
+							(event.currentTarget as HTMLSelectElement).value as 'dark' | 'light' | 'system'
+						)}
+					class="select-dark mt-1.5 w-full text-sm"
+				>
+					<option value="dark">Dark</option>
+					<option value="light">Light</option>
+					<option value="system">System</option>
+				</select>
+			</label>
+		</div>
+	</details>
+
 	<!-- Model & Provider Selector -->
 	<details
 		bind:open={expandedSections.ai}
@@ -705,7 +822,7 @@
 	<!-- Daily continuity preferences -->
 	<details
 		bind:open={expandedSections.continuity}
-		class="settings-section bg-[#141b2b] border border-[rgba(255,255,255,0.05)] rounded-3xl p-5 md:p-6 shadow-xl"
+		class="settings-section bg-surface-raised border border-border-subtle rounded-3xl p-5 md:p-6 shadow-xl"
 	>
 		<summary class="flex items-center justify-between gap-3 cursor-pointer">
 			<span class="text-sm font-bold text-pale-silver uppercase tracking-wider"
@@ -729,7 +846,8 @@
 		<div class="pt-4 space-y-4">
 			<p class="text-xs text-slate-gray">
 				Show one optional, on-device daily prompt based on your approved goals, latest check-in, or
-				unfinished conversation thread. MOONDAY never sends background notifications in v0.1.
+				unfinished conversation thread. Reminders only appear while MOONDAY is open in a tab or
+				installed window; nothing runs in the background.
 			</p>
 			<div
 				class="flex items-center justify-between rounded-xl border border-slate-gray/10 bg-deep-navy/35 p-3"
@@ -752,6 +870,33 @@
 					></div>
 				</button>
 			</div>
+			{#if notificationsAvailable}
+				<div
+					class="flex items-center justify-between rounded-xl border border-slate-gray/10 bg-deep-navy/35 p-3"
+				>
+					<div>
+						<p class="text-xs font-semibold text-pale-silver">Check-in reminders</p>
+						<p class="text-xs text-slate-gray">
+							{reminderBlocked
+								? 'Notifications are blocked in this browser.'
+								: 'A gentle notification at your preferred time.'}
+						</p>
+					</div>
+					<button
+						onclick={toggleReminders}
+						aria-label="Toggle check-in reminders"
+						aria-pressed={settingsStore.checkInRemindersEnabled}
+						class="w-9 h-5 rounded-full p-0.5 transition-colors {settingsStore.checkInRemindersEnabled
+							? 'bg-violet-glow'
+							: 'bg-slate-gray/30'}"
+					>
+						<div
+							class="h-4 w-4 rounded-full border border-cyan-glow/35 bg-deep-navy transition-transform"
+							class:translate-x-4={settingsStore.checkInRemindersEnabled}
+						></div>
+					</button>
+				</div>
+			{/if}
 			{#if settingsStore.proactiveCheckInsEnabled}
 				<div class="grid gap-3 sm:grid-cols-2">
 					<label class="text-xs text-slate-gray"
@@ -785,6 +930,52 @@
 					</label>
 				</div>
 			{/if}
+		</div>
+	</details>
+
+	<!-- Your data -->
+	<details
+		bind:open={expandedSections.data}
+		class="settings-section bg-surface-raised border border-border-subtle rounded-3xl p-5 md:p-6 shadow-xl"
+	>
+		<summary class="flex items-center justify-between gap-3 cursor-pointer">
+			<span class="text-sm font-bold text-soft-white uppercase tracking-wider">Your data</span>
+			<svg
+				class="settings-chevron w-4 h-4 text-slate-gray"
+				viewBox="0 0 20 20"
+				fill="none"
+				aria-hidden="true"
+			>
+				<path
+					d="m5 7.5 5 5 5-5"
+					stroke="currentColor"
+					stroke-width="1.8"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+				/>
+			</svg>
+		</summary>
+		<div class="pt-3 space-y-4">
+			<p class="text-xs text-slate-gray">
+				Includes memories, journal, reflections and conversations. Keep the file private — it is
+				your plaintext data.
+			</p>
+			<div class="flex flex-wrap gap-3 pt-1">
+				<!-- eslint-disable svelte/no-navigation-without-resolve -->
+				<a
+					href="/api/export?format=json"
+					download
+					class="py-2.5 px-4 rounded-xl border border-border-subtle text-soft-white text-xs font-semibold tracking-wide hover:border-violet-glow/50 transition-all"
+					>Download JSON</a
+				>
+				<a
+					href="/api/export?format=markdown"
+					download
+					class="py-2.5 px-4 rounded-xl border border-border-subtle text-soft-white text-xs font-semibold tracking-wide hover:border-violet-glow/50 transition-all"
+					>Download Markdown</a
+				>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			</div>
 		</div>
 	</details>
 

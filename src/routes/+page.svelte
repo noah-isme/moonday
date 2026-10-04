@@ -3,10 +3,13 @@
 	import MoodCheckIn from '$lib/components/MoodCheckIn.svelte';
 	import MoodIcon from '$lib/components/MoodIcon.svelte';
 	import AvatarMoon from '$lib/components/AvatarMoon.svelte';
+	import BreatheWithMe from '$lib/components/BreatheWithMe.svelte';
 	import { characterStore } from '$lib/stores/character.svelte';
 	import { emotionDisplay } from '$lib/emotion/palette';
-	import { MessageCircle, NotebookTabs } from 'lucide-svelte';
+	import { MessageCircle, NotebookTabs, Wind } from 'lucide-svelte';
 	import { resolveRoute } from '$app/paths';
+
+	let breatheOpen = $state(false);
 
 	let todayLog = $derived.by(() => {
 		if (moodStore.logs.length === 0) return null;
@@ -63,8 +66,19 @@
 				<span>Talk to MOONDAY</span>
 			</a>
 			<p class="text-xs text-slate-gray">Picks up where you left off.</p>
+			<button
+				type="button"
+				onclick={() => (breatheOpen = true)}
+				aria-haspopup="dialog"
+				class="mt-1 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold text-pale-silver hover:bg-soft-white/5"
+			>
+				<Wind size={16} aria-hidden="true" />
+				<span>Breathe with me</span>
+			</button>
 		</div>
 	</section>
+
+	<BreatheWithMe bind:open={breatheOpen} />
 
 	{#if !moodStore.checkedInToday}
 		<section class="ambient-panel w-full rounded-[2rem] p-4 shadow-xl md:p-6">

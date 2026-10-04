@@ -157,7 +157,7 @@
 
 <style>
 	.mood-chip {
-		border-color: rgb(199 244 233 / 0.1);
+		border-color: color-mix(in srgb, var(--color-cyan-glow) 10%, transparent);
 		background-color: color-mix(in srgb, var(--color-deep-navy) 55%, transparent);
 		color: var(--color-pale-silver);
 	}

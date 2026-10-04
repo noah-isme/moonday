@@ -164,7 +164,7 @@
 				<button
 					type="button"
 					onclick={handleCancel}
-					class="rounded-xl px-4 py-2 text-sm font-medium text-pale-silver transition-colors hover:bg-white/5"
+					class="rounded-xl px-4 py-2 text-sm font-medium text-pale-silver transition-colors hover:bg-soft-white/5"
 				>
 					{cancelLabel}
 				</button>
