@@ -148,6 +148,7 @@
 	import { untrack } from 'svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { uiStore } from '$lib/stores/ui.svelte';
+	import { characterStore } from '$lib/stores/character.svelte';
 	import {
 		breathCurve,
 		computeTargets,
@@ -164,6 +165,7 @@
 		mode = 'live',
 		detail = 'full',
 		decorative,
+		breathingHost = false,
 		class: className = ''
 	}: {
 		/** Overrides `uiStore.activity` (live) or the `'idle'` default (static). */
@@ -175,6 +177,11 @@
 		detail?: 'full' | 'compact';
 		/** Defaults to true for static moons. Decorative moons are hidden from assistive tech. */
 		decorative?: boolean;
+		/**
+		 * The moon that leads a breathing session. While `uiStore.breathing` is active, only
+		 * host moons animate; the host follows the session clock and always shows its guide ring.
+		 */
+		breathingHost?: boolean;
 		class?: string;
 	} = $props();
 
@@ -194,7 +201,18 @@
 	const confidence = $derived(
 		affectProp ? affectProp.confidence : isLive ? uiStore.affect.confidence : 0
 	);
-	const targets = $derived(computeTargets(activity, label, confidence));
+	const breathingLive = $derived(isLive && breathingHost && uiStore.breathing.active);
+	// Live moons take the active conversation's persona (set by the chat page), falling back
+	// to the selected companion. Static moons (bubbles, journal) stay persona-neutral.
+	const targets = $derived(
+		isLive
+			? computeTargets(activity, label, confidence, {
+					persona: uiStore.personaId ?? characterStore.activeCharacter.id,
+					breathing: breathingLive,
+					gentle: uiStore.gentle
+				})
+			: computeTargets(activity, label, confidence)
+	);
 	const compact = $derived(detail === 'compact');
 	const isDecorative = $derived(decorative ?? !isLive);
 	const title = $derived(
@@ -210,7 +228,13 @@
 	let root: HTMLDivElement | undefined;
 	let inView = $state(false);
 	let pageVisible = $state(true);
-	const running = $derived(isLive && inView && pageVisible && !prefersReducedMotion.current);
+	const running = $derived(
+		isLive &&
+			inView &&
+			pageVisible &&
+			!prefersReducedMotion.current &&
+			(!uiStore.breathing.active || breathingHost)
+	);
 
 	/* ---------- live engine (never created for static moons) ---------- */
 
@@ -487,7 +511,12 @@
 			for (const s of e.all) s.step(n);
 			for (const k of NUMERIC_KEYS) p[k] = e.params[k].value;
 
-			breathPh = (breathPh + (dt / 1000) * (p.bpm / 60)) % 1;
+			// A session host follows the wall clock so the ring matches the overlay's countdown
+			// (same arithmetic as `breathPhase` in `$lib/breathing/session`).
+			const session = breathingHost ? uiStore.breathing : null;
+			breathPh = session?.active
+				? (Math.max(0, Date.now() - session.startedAt) % 10_000) / 10_000
+				: (breathPh + (dt / 1000) * (p.bpm / 60)) % 1;
 			bobPh = (bobPh + (dt / 1000) * p.bobHz) % 1;
 
 			if (now > nextSaccade) {
@@ -644,8 +673,15 @@
 		</defs>
 
 		<g bind:this={el.float} transform={frame.float}>
-			<circle bind:this={el.glow} cx="50" cy="50" r={frame.glowR} fill="url(#{uid}-glow)" />
-			{#if !compact}
+			<circle
+				bind:this={el.glow}
+				class="moon-glow"
+				cx="50"
+				cy="50"
+				r={frame.glowR}
+				fill="url(#{uid}-glow)"
+			/>
+			{#if !compact || breathingHost}
 				<circle
 					bind:this={el.guide}
 					cx="50"
@@ -710,7 +746,7 @@
 						<circle cx="20" cy="62" r="2.5" />
 					</g>
 				{/if}
-				<circle cx="50" cy="50" r="45" fill="url(#{uid}-shade)" />
+				<circle class="moon-edge" cx="50" cy="50" r="45" fill="url(#{uid}-shade)" />
 				<g
 					bind:this={el.face}
 					transform={frame.face}
@@ -785,3 +821,17 @@
 		</g>
 	</svg>
 </div>
+
+<style>
+	/* Light theme: the additive glow washes out on a pale page, so multiply it and
+	   give the disc a faint edge so the moon keeps its silhouette. */
+	:global(html[data-theme='light']) .moon-glow {
+		mix-blend-mode: multiply;
+		opacity: 0.55;
+	}
+
+	:global(html[data-theme='light']) .moon-edge {
+		stroke: color-mix(in srgb, var(--color-soft-white) 25%, transparent);
+		stroke-width: 0.8;
+	}
+</style>

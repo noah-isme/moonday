@@ -345,17 +345,58 @@ export function confidenceWeight(label: string, confidence: number): number {
 	return clamp((confidence - 0.4) / 0.45, 0, 1);
 }
 
+export type PersonaId = 'friendly' | 'calm' | 'sarcastic' | 'mentor' | 'silent_listener';
+export type PersonaModifier = Partial<MoonParams> & Partial<DiscreteParams>;
+
+/** Persona baselines, applied to BASE before the emotion blend (strong emotion still dominates). */
+export const PERSONA_MODIFIERS: Record<PersonaId, PersonaModifier> = {
+	friendly: {},
+	calm: { bpm: 7, depth: 0.014, bob: 0.8, blink: [4, 8] },
+	// One-sided raised brow and a dry mouth.
+	sarcastic: { asym: 0.35, eyeOpen: 0.7, tilt: 2, mouthBase: -0.08 },
+	mentor: { brow: 0.08, browOp: 0.45, gazeY: 0.1 },
+	silent_listener: { bob: 0.5, bobHz: 0.1, bpm: 8, stars: 0.6, blink: [5, 9] }
+};
+
+export interface ComputeTargetsOptions {
+	/** Character id; unknown or missing ids behave like `friendly`. */
+	persona?: string;
+	/** Guided breathing: slow, deep 4 s in / 6 s out with the guide ring. */
+	breathing?: boolean;
+	/** Quieter moon: no sparkles, half the bob, glow no brighter than BASE. */
+	gentle?: boolean;
+}
+
+/** BASE with the persona's modifiers applied (BASE itself for unknown personas). */
+export function personaBase(persona?: string): MoonParams & DiscreteParams {
+	const mod: PersonaModifier =
+		persona && Object.hasOwn(PERSONA_MODIFIERS, persona)
+			? PERSONA_MODIFIERS[persona as PersonaId]
+			: {};
+	const { blink, blinkMs, sparkle, ...numeric } = mod;
+	const base = {} as MoonParams;
+	for (const k of NUMERIC_KEYS) base[k] = numeric[k] ?? BASE[k];
+	return {
+		...base,
+		blink: blink ?? BASE.blink,
+		blinkMs: blinkMs ?? BASE.blinkMs,
+		sparkle: sparkle ?? BASE.sparkle
+	};
+}
+
 export function computeTargets(
 	activity: MoonActivity,
 	label: string,
-	confidence: number
+	confidence: number,
+	options: ComputeTargetsOptions = {}
 ): MoonTargets {
 	const resolved: EmotionLabel = isEmotionLabel(label) ? label : 'neutral';
 	const e = EMOTIONS[resolved];
 	const w = confidenceWeight(resolved, confidence);
+	const base = personaBase(options.persona);
 
 	const t = {} as MoonParams;
-	for (const k of NUMERIC_KEYS) t[k] = lerp(BASE[k], e.p[k] ?? BASE[k], w);
+	for (const k of NUMERIC_KEYS) t[k] = lerp(base[k], e.p[k] ?? base[k], w);
 
 	if (activity === 'listening') {
 		t.eyeOpen = lerp(t.eyeOpen, 0.95, 0.6);
@@ -382,10 +423,23 @@ export function computeTargets(
 	const glowRgb = mixRgb(hexToRgb(BASE.glow), hexToRgb(e.glow ?? BASE.glow), w);
 	const strong = w > 0.5;
 	const discrete: DiscreteParams = {
-		blink: strong ? (e.blink ?? BASE.blink) : BASE.blink,
-		blinkMs: strong ? (e.blinkMs ?? BASE.blinkMs) : BASE.blinkMs,
-		sparkle: strong ? (e.sparkle ?? 'none') : 'none'
+		blink: strong ? (e.blink ?? base.blink) : base.blink,
+		blinkMs: strong ? (e.blinkMs ?? base.blinkMs) : base.blinkMs,
+		sparkle: strong ? (e.sparkle ?? 'none') : base.sparkle
 	};
+
+	if (options.breathing) {
+		// 6 breaths/min = a 10 s cycle, split 4 s in / 6 s out by `breathCurve`.
+		t.bpm = 6;
+		t.guide = 1;
+		t.depth = BASE.depth * 1.8;
+		t.bob = 0;
+	}
+	if (options.gentle) {
+		discrete.sparkle = 'none';
+		t.bob *= 0.5;
+		t.glowAmt = Math.min(t.glowAmt, BASE.glowAmt);
+	}
 
 	return {
 		params: t,

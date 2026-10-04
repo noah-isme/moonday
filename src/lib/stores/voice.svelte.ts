@@ -1,9 +1,11 @@
 import { browser } from '$app/environment';
+import { buildAmplitudeEnvelope, envelopeSource } from '../moon/audioLevel';
 import { settingsStore } from './settings.svelte';
 import { uiStore } from './ui.svelte';
 
 const MAX_LOCAL_SPEECH_CHARACTERS = 2_000;
 const MAX_LOCAL_SPEECH_CHUNK_CHARACTERS = 280;
+const ENVELOPE_WINDOWS_PER_SECOND = 50;
 
 export class VoiceStore {
 	isSupported = $state<boolean>(false);
@@ -298,6 +300,18 @@ export class VoiceStore {
 				this.errorMessage =
 					'MOONDAY could not play the locally generated audio. Check your system output device.';
 			};
+			// Lip-sync: decode the same Blob offline into an amplitude envelope. Playback never
+			// waits on this, and the element itself is never routed through an AudioContext.
+			void buildAmplitudeEnvelope(audioBlob, ENVELOPE_WINDOWS_PER_SECOND)
+				.catch(() => null)
+				.then((envelope) => {
+					if (!envelope || this.currentAudio !== audio || requestId !== this.speechRequestId)
+						return;
+					uiStore.audioLevel?.dispose();
+					uiStore.audioLevel = envelopeSource(envelope, ENVELOPE_WINDOWS_PER_SECOND, () =>
+						audio.paused ? NaN : audio.currentTime
+					);
+				});
 			try {
 				await audio.play();
 			} catch (error) {
@@ -392,10 +406,16 @@ export class VoiceStore {
 	private finishAudioPlayback(audio: HTMLAudioElement) {
 		if (this.currentAudio !== audio) return;
 		this.currentAudio = null;
+		this.clearAudioLevel();
 		this.isPreparingSpeech = false;
 		this.isSpeaking = false;
 		if (this.currentAudioUrl) URL.revokeObjectURL(this.currentAudioUrl);
 		this.currentAudioUrl = null;
+	}
+
+	private clearAudioLevel() {
+		uiStore.audioLevel?.dispose();
+		uiStore.audioLevel = null;
 	}
 
 	stopSpeaking() {
@@ -409,6 +429,7 @@ export class VoiceStore {
 			this.currentAudio.currentTime = 0;
 			this.finishAudioPlayback(this.currentAudio);
 		}
+		this.clearAudioLevel();
 		if (browser && window.speechSynthesis) {
 			window.speechSynthesis.cancel();
 			this.isSpeaking = false;

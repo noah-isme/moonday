@@ -18,6 +18,9 @@ export type AffectInput = Pick<MoonAffect, 'label' | 'confidence' | 'moodScore'>
 /** Live amplitude source for spoken audio (see `src/lib/moon/audioLevel.ts`). */
 export type AudioLevelSource = { sample(): number; dispose(): void };
 
+/** A guided breathing session (see `src/lib/breathing/session.ts`). */
+export type BreathingSession = { active: boolean; startedAt: number; durationMs: number };
+
 export type NoticeTone = 'success' | 'info' | 'error';
 
 export type UINotice = {
@@ -41,6 +44,10 @@ const ACTIVITY_LABELS: Record<MoonActivity, string> = {
 
 function neutralAffect(since = 0): MoonAffect {
 	return { label: 'neutral', confidence: 0, moodScore: 0, since };
+}
+
+function inactiveBreathing(): BreathingSession {
+	return { active: false, startedAt: 0, durationMs: 0 };
 }
 
 export class UIStore {
@@ -67,6 +74,16 @@ export class UIStore {
 
 	affect = $state<MoonAffect>(neutralAffect());
 
+	/** Character id of the active conversation, set by the chat page; null elsewhere. */
+	personaId = $state<string | null>(null);
+
+	/** While active, only the breathing overlay's moon animates. */
+	breathing = $state<BreathingSession>(inactiveBreathing());
+
+	/** Epoch ms until which the moon stays gentle (no sparkles, softer motion); 0 = off. */
+	gentleUntil = $state(0);
+	gentle: boolean = $derived(this.gentleUntil > 0);
+
 	/** Non-reactive mouth envelope pulsed by streamed tokens and speech boundaries. */
 	mouth = new MouthEnvelope();
 	/** Non-reactive amplitude source for Kokoro playback, when available. */
@@ -78,6 +95,7 @@ export class UIStore {
 	private holdTimeoutId: ReturnType<typeof setTimeout> | null = null;
 	private decayTimeoutId: ReturnType<typeof setTimeout> | null = null;
 	private heldUntil = 0;
+	private gentleTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
 	setNotice(message: string, tone: NoticeTone = 'success') {
 		this.notice = { message, tone };
@@ -120,6 +138,32 @@ export class UIStore {
 
 	setComposerFocused(focused: boolean) {
 		this.composerFocused = focused;
+	}
+
+	setPersonaId(id: string | null) {
+		this.personaId = id;
+	}
+
+	startBreathing(durationMs = 60_000) {
+		this.breathing = { active: true, startedAt: Date.now(), durationMs };
+	}
+
+	stopBreathing() {
+		if (this.breathing.active) this.breathing = inactiveBreathing();
+	}
+
+	/** Keep the moon gentle for the next `ms` milliseconds (replaces any earlier window). */
+	setGentle(ms: number) {
+		this.clearGentleTimer();
+		if (ms <= 0) {
+			this.gentleUntil = 0;
+			return;
+		}
+		this.gentleUntil = Date.now() + ms;
+		this.gentleTimeoutId = setTimeout(() => {
+			this.gentleTimeoutId = null;
+			this.gentleUntil = 0;
+		}, ms);
 	}
 
 	/**
@@ -177,6 +221,15 @@ export class UIStore {
 		this.mouth.reset();
 		this.audioLevel?.dispose();
 		this.audioLevel = null;
+		this.personaId = null;
+		this.breathing = inactiveBreathing();
+		this.clearGentleTimer();
+		this.gentleUntil = 0;
+	}
+
+	private clearGentleTimer() {
+		if (this.gentleTimeoutId) clearTimeout(this.gentleTimeoutId);
+		this.gentleTimeoutId = null;
 	}
 
 	private applyAffect(input: AffectInput) {

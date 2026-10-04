@@ -198,6 +198,78 @@ describe('UIStore', () => {
 		});
 	});
 
+	describe('breathing', () => {
+		it('starts inactive, then starts and stops a session', () => {
+			const store = new UIStore();
+			expect(store.breathing).toEqual({ active: false, startedAt: 0, durationMs: 0 });
+
+			store.startBreathing();
+			expect(store.breathing).toEqual({
+				active: true,
+				startedAt: Date.parse('2026-01-01T00:00:00Z'),
+				durationMs: 60_000
+			});
+
+			vi.advanceTimersByTime(5000);
+			store.startBreathing(30_000);
+			expect(store.breathing.startedAt).toBe(Date.parse('2026-01-01T00:00:05Z'));
+			expect(store.breathing.durationMs).toBe(30_000);
+
+			store.stopBreathing();
+			expect(store.breathing.active).toBe(false);
+		});
+
+		it('reset ends an active session', () => {
+			const store = new UIStore();
+			store.startBreathing();
+			store.reset();
+			expect(store.breathing).toEqual({ active: false, startedAt: 0, durationMs: 0 });
+		});
+	});
+
+	describe('gentle', () => {
+		it('is on for the requested window, then turns off', () => {
+			const store = new UIStore();
+			expect(store.gentle).toBe(false);
+
+			store.setGentle(3000);
+			expect(store.gentle).toBe(true);
+			expect(store.gentleUntil).toBe(Date.parse('2026-01-01T00:00:03Z'));
+
+			vi.advanceTimersByTime(2999);
+			expect(store.gentle).toBe(true);
+			vi.advanceTimersByTime(1);
+			expect(store.gentle).toBe(false);
+			expect(store.gentleUntil).toBe(0);
+		});
+
+		it('a later call replaces the window, and 0 turns it off', () => {
+			const store = new UIStore();
+			store.setGentle(1000);
+			store.setGentle(5000);
+			vi.advanceTimersByTime(1000);
+			expect(store.gentle).toBe(true);
+			store.setGentle(0);
+			expect(store.gentle).toBe(false);
+			vi.advanceTimersByTime(10_000);
+			expect(store.gentle).toBe(false);
+		});
+
+		it('reset clears gentle, its timer, and the persona id', () => {
+			const store = new UIStore();
+			store.setGentle(5000);
+			store.setPersonaId('calm');
+			expect(store.personaId).toBe('calm');
+			store.reset();
+			expect(store.gentle).toBe(false);
+			expect(store.gentleUntil).toBe(0);
+			expect(store.personaId).toBeNull();
+			store.setGentle(0);
+			vi.advanceTimersByTime(10_000);
+			expect(store.gentleUntil).toBe(0);
+		});
+	});
+
 	it('should export a singleton uiStore instance', () => {
 		expect(uiStore).toBeInstanceOf(UIStore);
 	});

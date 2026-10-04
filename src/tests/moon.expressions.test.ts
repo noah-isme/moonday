@@ -4,6 +4,7 @@ import {
 	BASE,
 	EMOTIONS,
 	NUMERIC_KEYS,
+	PERSONA_MODIFIERS,
 	breathCurve,
 	browPath,
 	computeTargets,
@@ -85,5 +86,62 @@ describe('moon expressions', () => {
 		expect(mouthPath(50, 60, 5.6, 0.3, 0.2).startsWith('M')).toBe(true);
 		expect(breathCurve(0)).toBeCloseTo(0, 10);
 		expect(breathCurve(0.4)).toBeCloseTo(1, 10);
+	});
+});
+
+describe('computeTargets options', () => {
+	it('each persona differs from BASE only in its own keys at weight 0', () => {
+		for (const [persona, mod] of Object.entries(PERSONA_MODIFIERS)) {
+			const { params, discrete } = computeTargets('idle', 'neutral', 0, { persona });
+			for (const k of NUMERIC_KEYS) {
+				const expected = (mod as Record<string, unknown>)[k] ?? BASE[k];
+				expect(params[k], `${persona}.${k}`).toBeCloseTo(expected as number, 10);
+			}
+			expect(discrete.blink).toEqual(mod.blink ?? BASE.blink);
+			expect(discrete.blinkMs).toBe(BASE.blinkMs);
+			expect(discrete.sparkle).toBe('none');
+		}
+		expect(PERSONA_MODIFIERS.friendly).toEqual({});
+		expect(computeTargets('idle', 'neutral', 0, { persona: 'calm' }).params.bpm).toBe(7);
+		expect(computeTargets('idle', 'neutral', 0, { persona: 'sarcastic' }).params.asym).toBe(0.35);
+	});
+
+	it('unknown or missing persona behaves like friendly', () => {
+		const friendly = computeTargets('listening', 'sad', 0.7, { persona: 'friendly' });
+		expect(computeTargets('listening', 'sad', 0.7, { persona: 'nobody' })).toEqual(friendly);
+		expect(computeTargets('listening', 'sad', 0.7, { persona: 'toString' })).toEqual(friendly);
+		expect(computeTargets('listening', 'sad', 0.7)).toEqual(friendly);
+	});
+
+	it('a strong emotion still dominates the persona baseline', () => {
+		const calmHappy = computeTargets('idle', 'happy', 1, { persona: 'calm' });
+		expect(calmHappy.params.bpm).toBe(EMOTIONS.happy.p.bpm);
+		expect(calmHappy.discrete.sparkle).toBe('twinkle');
+	});
+
+	it('breathing sets bpm 6 and guide 1 for any label', () => {
+		for (const label of EMOTION_LABELS) {
+			for (const confidence of [0, 0.6, 1]) {
+				const { params } = computeTargets('idle', label, confidence, {
+					breathing: true,
+					persona: 'silent_listener'
+				});
+				expect(params.bpm).toBe(6);
+				expect(params.guide).toBe(1);
+				expect(params.depth).toBeCloseTo(BASE.depth * 1.8, 10);
+				expect(params.bob).toBe(0);
+			}
+		}
+	});
+
+	it('gentle removes sparkle, halves bob and caps glow at BASE', () => {
+		for (const label of ['happy', 'motivated'] as const) {
+			const loud = computeTargets('idle', label, 1);
+			const quiet = computeTargets('idle', label, 1, { gentle: true });
+			expect(loud.discrete.sparkle).toBe('twinkle');
+			expect(quiet.discrete.sparkle).toBe('none');
+			expect(quiet.params.bob).toBeCloseTo(loud.params.bob * 0.5, 10);
+			expect(quiet.params.glowAmt).toBeLessThanOrEqual(BASE.glowAmt);
+		}
 	});
 });
