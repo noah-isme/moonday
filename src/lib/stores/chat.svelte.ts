@@ -17,10 +17,32 @@ export interface ChatMessage {
 	persisted?: boolean;
 	emotionLabel?: string;
 	moodScore?: number;
-	/** Classifier confidence from the live start event; not persisted. */
+	/** Classifier confidence for `emotionLabel` (stored with the message; absent on legacy rows). */
 	emotionConfidence?: number;
+	/**
+	 * Set on a user message when the server's crisis check flagged it; the bubble
+	 * shows a support card. Session-only: never persisted, gone after a reload.
+	 */
+	safety?: MessageSafety;
 	status?: string;
 	createdAt: string;
+}
+
+export interface MessageSafety {
+	category: 'self' | 'others';
+	language: 'en' | 'id';
+}
+
+/** How long the moon stays gentle (no sparkles or bounce) after a flagged message. */
+export const SAFETY_GENTLE_MS = 120_000;
+
+/** Validate the `start` event's `safety` payload; anything malformed is ignored. */
+function parseStartSafety(raw: unknown): MessageSafety | undefined {
+	if (!raw || typeof raw !== 'object') return undefined;
+	const { flagged, category, language } = raw as Record<string, unknown>;
+	if (flagged !== true) return undefined;
+	if (category !== 'self' && category !== 'others') return undefined;
+	return { category, language: language === 'id' ? 'id' : 'en' };
 }
 
 export interface Conversation {
@@ -136,12 +158,17 @@ type StartEmotionUpdates = Pick<ChatMessage, 'emotionLabel' | 'moodScore' | 'emo
 
 /**
  * Apply the SSE `start` emotion (the classification of the user's message) to the
- * assistant message and the moon, then mark the turn as speaking. Labels are
- * validated before use; a missing confidence falls back to `UNKNOWN_CONFIDENCE`.
+ * user message (where the tag is shown), to the assistant reply (so its bubble moon
+ * keeps the affect it responded to) and to the moon, then mark the turn as
+ * speaking. Labels are validated before use; a missing confidence falls back to
+ * `UNKNOWN_CONFIDENCE`.
  */
 function applyStartEmotion(
 	data: { emotion?: { primaryEmotion?: unknown; moodScore?: unknown; confidence?: unknown } },
-	updateMessage: (updates: StartEmotionUpdates) => void
+	targets: {
+		user?: (updates: StartEmotionUpdates) => void;
+		assistant: (updates: StartEmotionUpdates) => void;
+	}
 ) {
 	const emotion = data.emotion;
 	if (emotion) {
@@ -149,12 +176,164 @@ function applyStartEmotion(
 		const moodScore = typeof emotion.moodScore === 'number' ? emotion.moodScore : 0;
 		const confidence =
 			typeof emotion.confidence === 'number' ? emotion.confidence : UNKNOWN_CONFIDENCE;
-		updateMessage({ emotionLabel: label, moodScore, emotionConfidence: confidence });
+		const updates = { emotionLabel: label, moodScore, emotionConfidence: confidence };
+		targets.user?.(updates);
+		targets.assistant(updates);
 		uiStore.setAffect({ label, confidence, moodScore });
 	} else {
-		updateMessage({ emotionLabel: 'neutral', moodScore: 0 });
+		const updates = { emotionLabel: 'neutral', moodScore: 0 };
+		targets.user?.(updates);
+		targets.assistant(updates);
 	}
 	uiStore.setActivity('speaking');
+}
+
+/**
+ * Map a message from `/api/conversations` to the client shape. Rows store a
+ * missing confidence as `null`; the client uses `undefined` so consumers fall
+ * back to `UNKNOWN_CONFIDENCE`.
+ */
+function toClientMessage(
+	message: Omit<ChatMessage, 'emotionConfidence'> & { emotionConfidence?: number | null }
+): ChatMessage {
+	const { emotionConfidence, ...rest } = message;
+	return {
+		...rest,
+		...(typeof emotionConfidence === 'number' ? { emotionConfidence } : {}),
+		persisted: true
+	};
+}
+
+/** SSE `start` event as sent by `/api/chat`; parsed JSON, so fields are not validated. */
+interface StartEvent {
+	type: 'start';
+	conversationId: string;
+	userMessageId: string;
+	conversationTitle?: unknown;
+	usedMemories?: unknown;
+	emotion?: { primaryEmotion?: unknown; moodScore?: unknown; confidence?: unknown };
+	safety?: { flagged?: unknown; category?: unknown; language?: unknown };
+}
+
+/** SSE `done` event as sent by `/api/chat`; parsed JSON, so fields are not validated. */
+interface DoneEvent {
+	type: 'done';
+	conversationId?: string;
+	userMessageId?: string;
+	assistantMessageId?: string;
+	conversationTitle?: unknown;
+	pendingMemories?: unknown;
+}
+
+/**
+ * Per-flow callbacks for {@link consumeChatStream}. `updateMessage` and
+ * `getMessage` resolve the streaming assistant message the way the flow needs
+ * (send: through `this.activeId`, which `adoptServerIds` may re-key; edit and
+ * reroll: through their captured conversation ID).
+ */
+interface ChatStreamHooks {
+	updateMessage(updates: Partial<ChatMessage>): void;
+	getMessage(): ChatMessage | undefined;
+	/**
+	 * Updates the user message this reply responds to (start-event emotion). Runs
+	 * after `onStart`, so send can resolve it by the adopted server ID.
+	 */
+	updateUserMessage?(updates: Partial<ChatMessage>): void;
+	tokenBatcher: ReturnType<typeof withMouthPulse>;
+	/** Runs before the start emotion is applied (send adopts server IDs here). */
+	onStart?(data: StartEvent): void;
+	/** Runs after buffered tokens are flushed and before the turn goes idle. */
+	onDone?(data: DoneEvent): void;
+	onError?(message: string): void;
+}
+
+/**
+ * Read an `/api/chat` SSE stream to the end: decode, split lines, parse `data:`
+ * JSON (malformed lines are logged and skipped), handle the shared
+ * `start`/`status`/`token`/`done`/`error` behaviour, and always flush buffered
+ * tokens, set the moon idle and release the reader lock when it stops.
+ */
+async function consumeChatStream(
+	reader: ReadableStreamDefaultReader<Uint8Array>,
+	hooks: ChatStreamHooks
+): Promise<void> {
+	const { updateMessage, getMessage, tokenBatcher } = hooks;
+	const decoder = new TextDecoder();
+	let buffer = '';
+
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) {
+				uiStore.setActivity('idle');
+				break;
+			}
+
+			buffer += decoder.decode(value, { stream: true });
+			const lines = buffer.split('\n');
+			buffer = lines.pop() || '';
+
+			for (const line of lines) {
+				const trimmed = line.trim();
+				if (!trimmed) continue;
+
+				if (trimmed.startsWith('data: ')) {
+					const jsonStr = trimmed.slice(6);
+					try {
+						const data = JSON.parse(jsonStr);
+						if (data.type === 'start') {
+							hooks.onStart?.(data);
+							applyStartEmotion(data, {
+								user: hooks.updateUserMessage,
+								assistant: updateMessage
+							});
+							const safety = parseStartSafety(data.safety);
+							// Always written so an edit that is no longer flagged drops the card.
+							hooks.updateUserMessage?.({ safety });
+							if (safety) uiStore.setGentle(SAFETY_GENTLE_MS);
+						} else if (data.type === 'status') {
+							updateMessage({ status: data.message });
+							// Re-arm the auto-idle so long tool calls keep the moon thinking.
+							uiStore.setActivity('thinking');
+						} else if (data.type === 'token') {
+							tokenBatcher.push(data.content);
+						} else if (data.type === 'done') {
+							tokenBatcher.flushNow();
+							hooks.onDone?.(data);
+							uiStore.setActivity('idle');
+						} else if (data.type === 'error') {
+							hooks.onError?.(data.error?.message || 'MOONDAY could not complete this reply.');
+							uiStore.setActivity('idle');
+							return;
+						}
+					} catch {
+						console.error('Error parsing SSE line:');
+					}
+				}
+			}
+		}
+
+		tokenBatcher.flushNow();
+
+		if (buffer && buffer.startsWith('data: ')) {
+			const jsonStr = buffer.slice(6);
+			try {
+				const data = JSON.parse(jsonStr);
+				if (data.type === 'token') {
+					const msg = getMessage();
+					const currentContent = msg ? msg.content : '';
+					updateMessage({ content: currentContent + data.content });
+				}
+			} catch {
+				// Ignore
+			}
+		}
+	} finally {
+		tokenBatcher.flushNow();
+		// Flushing applies buffered text, which re-arms 'speaking'; the stream is over either way.
+		uiStore.setActivity('idle');
+		reader.releaseLock();
+	}
 }
 
 export class ChatStore {
@@ -258,7 +437,7 @@ export class ChatStore {
 				this.messages = Object.fromEntries(
 					Object.entries(data.messages).map(([conversationId, messages]) => [
 						conversationId,
-						messages.map((message) => ({ ...message, persisted: true }))
+						messages.map((message) => toClientMessage(message))
 					])
 				);
 				// Keep the selected server conversation when refreshing; otherwise open the most recent one.
@@ -303,7 +482,7 @@ export class ChatStore {
 			const existingIds = new SvelteSet(this.messages[conversationId].map((message) => message.id));
 			const olderMessages = data.messages
 				.filter((message) => !existingIds.has(message.id))
-				.map((message) => ({ ...message, persisted: true }));
+				.map((message) => toClientMessage(message));
 
 			this.messages[conversationId] = [...olderMessages, ...this.messages[conversationId]];
 			this.hasOlderMessages = {
@@ -317,6 +496,32 @@ export class ChatStore {
 		} finally {
 			this.loadingOlderConversationId = null;
 		}
+	}
+
+	/**
+	 * Merge `updates` into a user message of `conversationId`: the one with
+	 * `userMessageId` when it is given, otherwise the most recent user message.
+	 * A given ID that isn't found is a no-op, so emotion and safety data never
+	 * land on some other message.
+	 */
+	private updateUserMessageIn(
+		conversationId: string,
+		userMessageId: string | undefined,
+		updates: Partial<ChatMessage>
+	) {
+		const msgs = this.messages[conversationId] || [];
+		let idx = userMessageId ? msgs.findIndex((m) => m.id === userMessageId) : -1;
+		if (idx === -1 && !userMessageId) {
+			for (let i = msgs.length - 1; i >= 0; i--) {
+				if (msgs[i].role === 'user') {
+					idx = i;
+					break;
+				}
+			}
+		}
+		if (idx === -1 || msgs[idx].role !== 'user') return;
+		msgs[idx] = { ...msgs[idx], ...updates };
+		this.messages[conversationId] = [...msgs];
 	}
 
 	private adoptServerIds(
@@ -531,6 +736,9 @@ export class ChatStore {
 
 		const assistantMsgId = crypto.randomUUID();
 		const localConversationId = this.activeId;
+		// The conversation this send belongs to. It follows the server's re-key in onStart and
+		// never the active conversation, which the user may switch away from mid-reply.
+		let streamConversationId = localConversationId;
 
 		try {
 			// Call api route /api/chat
@@ -573,23 +781,28 @@ export class ChatStore {
 				content: '',
 				createdAt: new SvelteDate().toISOString()
 			};
-			this.messages[this.activeId] = [...(this.messages[this.activeId] || []), assistantMsg];
+			this.messages[streamConversationId] = [
+				...(this.messages[streamConversationId] || []),
+				assistantMsg
+			];
 
 			const updateMessage = (updates: Partial<ChatMessage>) => {
-				const currentMsgs = this.messages[this.activeId!] || [];
+				const currentMsgs = this.messages[streamConversationId] || [];
 				const idx = currentMsgs.findIndex((m) => m.id === assistantMsgId);
 				if (idx !== -1) {
 					currentMsgs[idx] = {
 						...currentMsgs[idx],
 						...updates
 					};
-					this.messages[this.activeId!] = [...currentMsgs];
+					this.messages[streamConversationId] = [...currentMsgs];
 				}
 			};
 
+			const getMessage = () =>
+				(this.messages[streamConversationId] || []).find((m) => m.id === assistantMsgId);
+
 			const tokenBatcher = withMouthPulse((text) => {
-				const msgs = this.messages[this.activeId!] || [];
-				const msg = msgs.find((m) => m.id === assistantMsgId);
+				const msg = getMessage();
 				const updates: Partial<ChatMessage> = { content: (msg ? msg.content : '') + text };
 				if (msg?.status) {
 					updates.status = undefined;
@@ -597,115 +810,68 @@ export class ChatStore {
 				updateMessage(updates);
 			});
 
-			const decoder = new TextDecoder();
-			let buffer = '';
+			let startedUserMessageId: string | undefined;
 
 			try {
-				while (true) {
-					const { done, value } = await reader.read();
-					if (done) {
-						uiStore.setActivity('idle');
-						break;
-					}
+				await consumeChatStream(reader, {
+					updateMessage,
+					getMessage,
+					// Runs after onStart's adoptServerIds, so the server IDs resolve the message.
+					updateUserMessage: (updates) =>
+						this.updateUserMessageIn(streamConversationId, startedUserMessageId, updates),
+					tokenBatcher,
+					onStart: (data) => {
+						startedUserMessageId =
+							typeof data.userMessageId === 'string' ? data.userMessageId : undefined;
+						this.usedMemories = Array.isArray(data.usedMemories) ? data.usedMemories : [];
+						// Re-keys this.messages before any token is applied; the helpers above follow the new key.
+						this.adoptServerIds(localConversationId, data.conversationId, data.userMessageId);
+						if (typeof data.conversationId === 'string') streamConversationId = data.conversationId;
+						const startedConversation = this.conversations.find(
+							(conversation) => conversation.id === data.conversationId
+						);
+						if (
+							startedConversation &&
+							typeof data.conversationTitle === 'string' &&
+							data.conversationTitle
+						) {
+							startedConversation.title = data.conversationTitle;
+						}
+					},
+					onDone: (data) => {
+						const msg = getMessage();
+						const finalEmotionLabel = msg?.emotionLabel;
+						const finalMoodScore = msg?.moodScore;
+						if (data.assistantMessageId) {
+							updateMessage({ id: data.assistantMessageId, persisted: true });
+						}
+						if (Array.isArray(data.pendingMemories)) {
+							this.pendingMemories = data.pendingMemories.map(
+								(memory: Omit<PendingMemory, 'sourceConversationId' | 'sourceMessageId'>) => ({
+									...memory,
+									sourceConversationId: data.conversationId || streamConversationId,
+									sourceMessageId: data.userMessageId || ''
+								})
+							);
+						}
 
-					buffer += decoder.decode(value, { stream: true });
-					const lines = buffer.split('\n');
-					buffer = lines.pop() || '';
-
-					for (const line of lines) {
-						const trimmed = line.trim();
-						if (!trimmed) continue;
-
-						if (trimmed.startsWith('data: ')) {
-							const jsonStr = trimmed.slice(6);
-							try {
-								const data = JSON.parse(jsonStr);
-								if (data.type === 'start') {
-									this.usedMemories = Array.isArray(data.usedMemories) ? data.usedMemories : [];
-									this.adoptServerIds(localConversationId, data.conversationId, data.userMessageId);
-									const startedConversation = this.conversations.find(
-										(conversation) => conversation.id === data.conversationId
-									);
-									if (
-										startedConversation &&
-										typeof data.conversationTitle === 'string' &&
-										data.conversationTitle
-									) {
-										startedConversation.title = data.conversationTitle;
-									}
-									applyStartEmotion(data, updateMessage);
-								} else if (data.type === 'status') {
-									updateMessage({ status: data.message });
-									// Re-arm the auto-idle so long tool calls keep the moon thinking.
-									uiStore.setActivity('thinking');
-								} else if (data.type === 'token') {
-									tokenBatcher.push(data.content);
-								} else if (data.type === 'done') {
-									tokenBatcher.flushNow();
-									const currentMsgs = this.messages[this.activeId!] || [];
-									const msg = currentMsgs.find((m) => m.id === assistantMsgId);
-									const finalEmotionLabel = msg?.emotionLabel;
-									const finalMoodScore = msg?.moodScore;
-									if (data.assistantMessageId) {
-										updateMessage({ id: data.assistantMessageId, persisted: true });
-									}
-									if (Array.isArray(data.pendingMemories)) {
-										this.pendingMemories = data.pendingMemories.map(
-											(
-												memory: Omit<PendingMemory, 'sourceConversationId' | 'sourceMessageId'>
-											) => ({
-												...memory,
-												sourceConversationId: data.conversationId || this.activeId || '',
-												sourceMessageId: data.userMessageId || ''
-											})
-										);
-									}
-
-									const conv = this.conversations.find(
-										(c) => c.id === (data.conversationId || this.activeId)
-									);
-									if (conv) {
-										if (typeof data.conversationTitle === 'string' && data.conversationTitle) {
-											conv.title = data.conversationTitle;
-										}
-										conv.lastEmotionLabel = finalEmotionLabel;
-										conv.lastMoodScore = finalMoodScore;
-										conv.updatedAt = new SvelteDate().toISOString();
-									}
-									uiStore.setActivity('idle');
-								} else if (data.type === 'error') {
-									this.error = data.error?.message || 'MOONDAY could not complete this reply.';
-									uiStore.setActivity('idle');
-									return;
-								}
-							} catch {
-								console.error('Error parsing SSE line:');
+						const conv = this.conversations.find(
+							(c) => c.id === (data.conversationId || streamConversationId)
+						);
+						if (conv) {
+							if (typeof data.conversationTitle === 'string' && data.conversationTitle) {
+								conv.title = data.conversationTitle;
 							}
+							conv.lastEmotionLabel = finalEmotionLabel;
+							conv.lastMoodScore = finalMoodScore;
+							conv.updatedAt = new SvelteDate().toISOString();
 						}
+					},
+					onError: (message) => {
+						this.error = message;
 					}
-				}
-
-				tokenBatcher.flushNow();
-
-				if (buffer && buffer.startsWith('data: ')) {
-					const jsonStr = buffer.slice(6);
-					try {
-						const data = JSON.parse(jsonStr);
-						if (data.type === 'token') {
-							const currentMsgs = this.messages[this.activeId!] || [];
-							const msg = currentMsgs.find((m) => m.id === assistantMsgId);
-							const currentContent = msg ? msg.content : '';
-							updateMessage({ content: currentContent + data.content });
-						}
-					} catch {
-						// Ignore
-					}
-				}
+				});
 			} finally {
-				tokenBatcher.flushNow();
-				// Flushing applies buffered text, which re-arms 'speaking'; the stream is over either way.
-				uiStore.setActivity('idle');
-				reader.releaseLock();
 				this.isStreaming = false;
 			}
 		} catch (err) {
@@ -793,9 +959,11 @@ export class ChatStore {
 				}
 			};
 
+			const getMessage = () =>
+				(this.messages[conversationId] || []).find((m) => m.id === assistantMsgId);
+
 			const tokenBatcher = withMouthPulse((text) => {
-				const msgs = this.messages[conversationId] || [];
-				const msg = msgs.find((m) => m.id === assistantMsgId);
+				const msg = getMessage();
 				const updates: Partial<ChatMessage> = { content: (msg ? msg.content : '') + text };
 				if (msg?.status) {
 					updates.status = undefined;
@@ -803,87 +971,33 @@ export class ChatStore {
 				updateMessage(updates);
 			});
 
-			const decoder = new TextDecoder();
-			let buffer = '';
-
 			try {
-				while (true) {
-					const { done, value } = await reader.read();
-					if (done) {
-						uiStore.setActivity('idle');
-						break;
-					}
-
-					buffer += decoder.decode(value, { stream: true });
-					const lines = buffer.split('\n');
-					buffer = lines.pop() || '';
-
-					for (const line of lines) {
-						const trimmed = line.trim();
-						if (!trimmed) continue;
-
-						if (trimmed.startsWith('data: ')) {
-							const jsonStr = trimmed.slice(6);
-							try {
-								const data = JSON.parse(jsonStr);
-								if (data.type === 'start') {
-									applyStartEmotion(data, updateMessage);
-								} else if (data.type === 'status') {
-									updateMessage({ status: data.message });
-									// Re-arm the auto-idle so long tool calls keep the moon thinking.
-									uiStore.setActivity('thinking');
-								} else if (data.type === 'token') {
-									tokenBatcher.push(data.content);
-								} else if (data.type === 'done') {
-									tokenBatcher.flushNow();
-									const msgs = this.messages[conversationId] || [];
-									const msg = msgs.find((m) => m.id === assistantMsgId);
-									const finalEmotionLabel = msg?.emotionLabel;
-									const finalMoodScore = msg?.moodScore;
-									if (data.assistantMessageId) {
-										updateMessage({ id: data.assistantMessageId, persisted: true });
-									}
-
-									const conv = this.conversations.find((c) => c.id === conversationId);
-									if (conv) {
-										conv.lastEmotionLabel = finalEmotionLabel;
-										conv.lastMoodScore = finalMoodScore;
-										conv.updatedAt = new SvelteDate().toISOString();
-									}
-									uiStore.setActivity('idle');
-								} else if (data.type === 'error') {
-									this.error = data.error?.message || 'MOONDAY could not complete this reply.';
-									uiStore.setActivity('idle');
-									return;
-								}
-							} catch {
-								console.error('Error parsing SSE line:');
-							}
+				await consumeChatStream(reader, {
+					updateMessage,
+					getMessage,
+					updateUserMessage: (updates) =>
+						this.updateUserMessageIn(conversationId, messageId, updates),
+					tokenBatcher,
+					onDone: (data) => {
+						const msg = getMessage();
+						const finalEmotionLabel = msg?.emotionLabel;
+						const finalMoodScore = msg?.moodScore;
+						if (data.assistantMessageId) {
+							updateMessage({ id: data.assistantMessageId, persisted: true });
 						}
-					}
-				}
 
-				tokenBatcher.flushNow();
-
-				if (buffer && buffer.startsWith('data: ')) {
-					const jsonStr = buffer.slice(6);
-					try {
-						const data = JSON.parse(jsonStr);
-						if (data.type === 'token') {
-							const msgs = this.messages[conversationId] || [];
-							const msg = msgs.find((m) => m.id === assistantMsgId);
-							const currentContent = msg ? msg.content : '';
-							updateMessage({ content: currentContent + data.content });
+						const conv = this.conversations.find((c) => c.id === conversationId);
+						if (conv) {
+							conv.lastEmotionLabel = finalEmotionLabel;
+							conv.lastMoodScore = finalMoodScore;
+							conv.updatedAt = new SvelteDate().toISOString();
 						}
-					} catch {
-						// Ignore
+					},
+					onError: (message) => {
+						this.error = message;
 					}
-				}
+				});
 			} finally {
-				tokenBatcher.flushNow();
-				// Flushing applies buffered text, which re-arms 'speaking'; the stream is over either way.
-				uiStore.setActivity('idle');
-				reader.releaseLock();
 				this.isStreaming = false;
 			}
 		} catch (err) {
@@ -977,6 +1091,7 @@ export class ChatStore {
 
 			// Reset the content of the assistant message
 			const assistantMsgId = assistantMsg.id;
+			const userMessageId = userMsg.id;
 
 			const updateMessage = (updates: Partial<ChatMessage>) => {
 				const msgs = this.messages[conversationId] || [];
@@ -997,9 +1112,11 @@ export class ChatStore {
 				emotionConfidence: undefined
 			});
 
+			const getMessage = () =>
+				(this.messages[conversationId] || []).find((m) => m.id === assistantMsgId);
+
 			const tokenBatcher = withMouthPulse((text) => {
-				const msgs = this.messages[conversationId] || [];
-				const msg = msgs.find((m) => m.id === assistantMsgId);
+				const msg = getMessage();
 				const updates: Partial<ChatMessage> = { content: (msg ? msg.content : '') + text };
 				if (msg?.status) {
 					updates.status = undefined;
@@ -1007,87 +1124,34 @@ export class ChatStore {
 				updateMessage(updates);
 			});
 
-			const decoder = new TextDecoder();
-			let buffer = '';
-
 			try {
-				while (true) {
-					const { done, value } = await reader.read();
-					if (done) {
-						uiStore.setActivity('idle');
-						break;
-					}
-
-					buffer += decoder.decode(value, { stream: true });
-					const lines = buffer.split('\n');
-					buffer = lines.pop() || '';
-
-					for (const line of lines) {
-						const trimmed = line.trim();
-						if (!trimmed) continue;
-
-						if (trimmed.startsWith('data: ')) {
-							const jsonStr = trimmed.slice(6);
-							try {
-								const data = JSON.parse(jsonStr);
-								if (data.type === 'start') {
-									applyStartEmotion(data, updateMessage);
-								} else if (data.type === 'status') {
-									updateMessage({ status: data.message });
-									// Re-arm the auto-idle so long tool calls keep the moon thinking.
-									uiStore.setActivity('thinking');
-								} else if (data.type === 'token') {
-									tokenBatcher.push(data.content);
-								} else if (data.type === 'done') {
-									tokenBatcher.flushNow();
-									const msgs = this.messages[conversationId] || [];
-									const msg = msgs.find((m) => m.id === assistantMsgId);
-									const finalEmotionLabel = msg?.emotionLabel;
-									const finalMoodScore = msg?.moodScore;
-									if (data.assistantMessageId) {
-										updateMessage({ id: data.assistantMessageId, persisted: true });
-									}
-
-									const conv = this.conversations.find((c) => c.id === conversationId);
-									if (conv) {
-										conv.lastEmotionLabel = finalEmotionLabel;
-										conv.lastMoodScore = finalMoodScore;
-										conv.updatedAt = new SvelteDate().toISOString();
-									}
-									uiStore.setActivity('idle');
-								} else if (data.type === 'error') {
-									this.error = data.error?.message || 'MOONDAY could not complete this reply.';
-									uiStore.setActivity('idle');
-									return;
-								}
-							} catch {
-								console.error('Error parsing SSE line:');
-							}
+				await consumeChatStream(reader, {
+					updateMessage,
+					getMessage,
+					// The prior user message found by the guards above.
+					updateUserMessage: (updates) =>
+						this.updateUserMessageIn(conversationId, userMessageId, updates),
+					tokenBatcher,
+					onDone: (data) => {
+						const msg = getMessage();
+						const finalEmotionLabel = msg?.emotionLabel;
+						const finalMoodScore = msg?.moodScore;
+						if (data.assistantMessageId) {
+							updateMessage({ id: data.assistantMessageId, persisted: true });
 						}
-					}
-				}
 
-				tokenBatcher.flushNow();
-
-				if (buffer && buffer.startsWith('data: ')) {
-					const jsonStr = buffer.slice(6);
-					try {
-						const data = JSON.parse(jsonStr);
-						if (data.type === 'token') {
-							const msgs = this.messages[conversationId] || [];
-							const msg = msgs.find((m) => m.id === assistantMsgId);
-							const currentContent = msg ? msg.content : '';
-							updateMessage({ content: currentContent + data.content });
+						const conv = this.conversations.find((c) => c.id === conversationId);
+						if (conv) {
+							conv.lastEmotionLabel = finalEmotionLabel;
+							conv.lastMoodScore = finalMoodScore;
+							conv.updatedAt = new SvelteDate().toISOString();
 						}
-					} catch {
-						// Ignore
+					},
+					onError: (message) => {
+						this.error = message;
 					}
-				}
+				});
 			} finally {
-				tokenBatcher.flushNow();
-				// Flushing applies buffered text, which re-arms 'speaking'; the stream is over either way.
-				uiStore.setActivity('idle');
-				reader.releaseLock();
 				this.isStreaming = false;
 			}
 		} catch (err) {

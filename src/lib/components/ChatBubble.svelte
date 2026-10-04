@@ -15,6 +15,8 @@
 	} from '$lib/emotion/palette';
 	import Popover from './Popover.svelte';
 	import MoodIcon from './MoodIcon.svelte';
+	import SupportCard from './SupportCard.svelte';
+	import { settingsStore } from '$lib/stores/settings.svelte';
 	import {
 		Bookmark,
 		ChevronDown,
@@ -114,13 +116,30 @@
 		}
 	});
 
-	// The start-event emotion is a read of the *user's* message, stored on the reply.
-	// Shown as hedged copy only; neutral (or anything unrecognised) shows nothing.
+	// The start-event emotion is a read of the *user's* message, so the tag sits on
+	// that message. Shown as hedged copy only; neutral (or anything unrecognised)
+	// shows nothing. The reply keeps the same label for its bubble moon only.
 	const emotionTag = $derived.by(() => {
-		if (message.role !== 'assistant' || !isEmotionLabel(message.emotionLabel)) return null;
+		if (
+			message.role !== 'user' ||
+			!isEmotionLabel(message.emotionLabel) ||
+			message.emotionLabel === 'neutral'
+		)
+			return null;
 		const copy = emotionTagCopy(message.emotionLabel);
 		if (!copy) return null;
 		return { label: message.emotionLabel, copy, hex: emotionHex(message.emotionLabel) };
+	});
+
+	// Crisis support card under a flagged user message (session-only flag). An
+	// explicit response-language preference wins over the server's detection.
+	const supportCard = $derived.by(() => {
+		if (message.role !== 'user' || !message.safety) return null;
+		const preferred = settingsStore.responseLanguage;
+		return {
+			category: message.safety.category,
+			language: preferred === 'en' || preferred === 'id' ? preferred : message.safety.language
+		};
 	});
 
 	// True only for the reply currently being streamed into.
@@ -201,8 +220,8 @@
 				<div
 					class="rounded-3xl px-5 py-4 text-base leading-[1.65] transition-all duration-300 {message.role ===
 					'user'
-						? 'rounded-tr-lg border border-violet-glow/25 bg-[linear-gradient(135deg,#40366f,#17584f)] text-soft-white font-semibold shadow-[0_12px_34px_rgba(0,0,0,0.2)]'
-						: 'rounded-tl-lg border border-cyan-glow/10 border-l-[3px] border-l-moon-amber/60 bg-[linear-gradient(145deg,rgba(10,39,36,0.98),rgba(5,26,24,0.98))] text-soft-white shadow-[inset_0_1px_0_rgba(245,212,143,0.08),inset_14px_0_28px_-20px_rgba(245,212,143,0.28),0_14px_36px_rgba(0,0,0,0.22)]'} {isLastAssistant &&
+						? 'bubble-user rounded-tr-lg border border-violet-glow/25 text-soft-white font-semibold'
+						: 'bubble-assistant rounded-tl-lg border border-cyan-glow/10 border-l-[3px] border-l-moon-amber/60 text-soft-white'} {isLastAssistant &&
 					(chatStore.isThinking || chatStore.isStreaming)
 						? 'opacity-80'
 						: ''}"
@@ -238,18 +257,27 @@
 						</div>
 					{:else}
 						<p class="whitespace-pre-wrap">{message.content}</p>
+						{#if emotionTag}
+							<div class="mt-2.5 flex justify-end">
+								<span
+									class="emotion-tag inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
+									style:--emotion={emotionTag.hex}
+									title="MOONDAY's read of your message, not a diagnosis"
+								>
+									<MoodIcon name={emotionTag.label} size={14} color={emotionTag.hex} />
+									{emotionTag.copy}
+								</span>
+							</div>
+						{/if}
 					{/if}
 				</div>
 
-				{#if emotionTag}
-					<span
-						class="emotion-tag mt-1 inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
-						style:--emotion={emotionTag.hex}
-						title="MOONDAY's read of your message, not a diagnosis"
-					>
-						<MoodIcon name={emotionTag.label} size={14} color={emotionTag.hex} />
-						{emotionTag.copy}
-					</span>
+				{#if supportCard}
+					<SupportCard
+						category={supportCard.category}
+						language={supportCard.language}
+						emergencyNumber={settingsStore.localEmergencyNumber || null}
+					/>
 				{/if}
 
 				{#if message.role === 'assistant' && isLastAssistant && message.content}
@@ -507,7 +535,7 @@
 			min-height: 2rem;
 			align-items: center;
 			gap: 0.375rem;
-			border: 1px solid rgb(255 255 255 / 0.08);
+			border: 1px solid var(--color-border-subtle);
 			border-radius: 0.625rem;
 			padding: 0.35rem 0.625rem;
 			color: var(--color-pale-silver);
@@ -520,8 +548,8 @@
 		}
 
 		:global(.message-action:hover) {
-			border-color: rgb(103 230 210 / 0.35);
-			background: rgb(103 230 210 / 0.08);
+			border-color: color-mix(in srgb, var(--color-glow-cyan) 35%, transparent);
+			background: color-mix(in srgb, var(--color-glow-cyan) 8%, transparent);
 			color: var(--color-soft-white);
 		}
 
@@ -534,11 +562,11 @@
 			display: grid;
 			min-width: 11rem;
 			gap: 0.125rem;
-			border: 1px solid rgb(255 255 255 / 0.1);
+			border: 1px solid var(--color-border-subtle);
 			border-radius: 0.875rem;
-			background: #102a28;
+			background: var(--color-surface-raised);
 			padding: 0.375rem;
-			box-shadow: 0 16px 40px rgb(0 0 0 / 0.35);
+			box-shadow: 0 16px 40px var(--color-shadow);
 		}
 
 		.message-menu button {
@@ -553,7 +581,7 @@
 		}
 
 		.message-menu button:hover {
-			background: rgb(255 255 255 / 0.06);
+			background: color-mix(in srgb, var(--color-soft-white) 6%, transparent);
 			color: var(--color-soft-white);
 		}
 
@@ -572,6 +600,31 @@
 			border-color: color-mix(in srgb, var(--emotion) 35%, transparent);
 			background: color-mix(in srgb, var(--emotion) 8%, transparent);
 			color: color-mix(in srgb, var(--emotion) 80%, var(--color-soft-white));
+		}
+
+		:global(html[data-theme='light']) .emotion-tag {
+			background: color-mix(in srgb, var(--emotion) 20%, var(--color-surface-raised));
+			/* 40 %, not the dark theme's 80 %: pastel emotion hues need most of the dark
+			   text colour to reach 4.5:1 on the pale chip (hopeful/happy/neutral). */
+			color: color-mix(in srgb, var(--emotion) 40%, var(--color-soft-white));
+			border-color: color-mix(in srgb, var(--emotion) 45%, transparent);
+		}
+
+		.bubble-user {
+			background: linear-gradient(
+				135deg,
+				color-mix(in srgb, var(--color-glow-violet) 30%, var(--color-surface-raised)),
+				color-mix(in srgb, var(--color-glow-cyan) 25%, var(--color-surface-raised))
+			);
+			box-shadow: 0 12px 34px color-mix(in srgb, var(--color-shadow) 60%, transparent);
+		}
+
+		.bubble-assistant {
+			background: linear-gradient(145deg, var(--color-surface-raised), var(--color-surface-sunken));
+			box-shadow:
+				inset 0 1px 0 color-mix(in srgb, var(--color-moon-amber) 8%, transparent),
+				inset 14px 0 28px -20px color-mix(in srgb, var(--color-moon-amber) 28%, transparent),
+				0 14px 36px color-mix(in srgb, var(--color-shadow) 65%, transparent);
 		}
 	}
 
@@ -596,20 +649,20 @@
 	}
 	:global(.markdown-content code) {
 		font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-		background-color: rgba(255, 255, 255, 0.15);
+		background-color: color-mix(in srgb, var(--color-soft-white) 12%, transparent);
 		color: var(--color-cyan-glow);
 		padding: 0.125rem 0.25rem;
 		border-radius: 0.25rem;
 		font-size: 0.875em;
 	}
 	:global(.markdown-content pre) {
-		background-color: rgba(0, 0, 0, 0.25);
+		background-color: color-mix(in srgb, var(--color-surface-sunken) 70%, transparent);
 		padding: 0.5rem 0.75rem;
 		border-radius: 0.375rem;
 		overflow-x: auto;
 		margin-top: 0.375rem;
 		margin-bottom: 0.5rem;
-		border: 1px solid rgba(255, 255, 255, 0.05);
+		border: 1px solid var(--color-border-subtle);
 	}
 	:global(.markdown-content pre code) {
 		background-color: transparent;

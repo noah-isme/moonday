@@ -72,7 +72,7 @@
 </script>
 
 <div
-	class="relative rounded-3xl border border-cyan-glow/12 bg-[linear-gradient(145deg,rgba(16,42,40,0.96),rgba(8,31,30,0.96))] p-2.5 shadow-[0_16px_44px_rgba(0,0,0,0.2)] transition-colors focus-within:border-cyan-glow/40 focus-within:shadow-[0_0_30px_rgba(103,230,210,0.07)]"
+	class="relative rounded-3xl border border-cyan-glow/12 composer-shell p-2.5 transition-colors focus-within:border-cyan-glow/40"
 >
 	{#if voiceStore.isListening || voiceStore.isTranscribing || voiceStore.transcript.trim() || voiceStore.isPreparingSpeech}
 		<div
@@ -141,7 +141,7 @@
 								closeContextMenu();
 								onAddContext?.();
 							}}
-							class="rounded-xl px-3 py-2.5 text-left text-pale-silver hover:bg-white/6"
+							class="rounded-xl px-3 py-2.5 text-left text-pale-silver hover:bg-soft-white/6"
 						>
 							Add image or link
 						</button>
@@ -152,7 +152,7 @@
 								closeContextMenu();
 								onAddCoViewer?.();
 							}}
-							class="rounded-xl px-3 py-2.5 text-left text-pale-silver hover:bg-white/6"
+							class="rounded-xl px-3 py-2.5 text-left text-pale-silver hover:bg-soft-white/6"
 						>
 							Bring something you saw
 						</button>
@@ -204,7 +204,7 @@
 				type="button"
 				onclick={handleSend}
 				disabled={!textValue.trim() || isThinking}
-				class="flex h-11 w-11 items-center justify-center rounded-full md:h-10 md:w-10 border border-cyan-glow/30 bg-[linear-gradient(135deg,#126f65,#245a55)] text-soft-white shadow-[0_0_22px_rgba(7,80,71,0.2)] transition-all hover:scale-105 disabled:scale-100 disabled:bg-deep-navy/50 disabled:text-slate-gray disabled:shadow-none"
+				class="flex h-11 w-11 items-center justify-center rounded-full md:h-10 md:w-10 send-button border border-cyan-glow/30 transition-all hover:scale-105 disabled:scale-100 disabled:bg-deep-navy/50 disabled:text-slate-gray disabled:shadow-none"
 				title="Send message"
 				aria-label="Send message"
 			>
@@ -236,6 +236,36 @@
 </div>
 
 <style>
+	.composer-shell {
+		background: linear-gradient(
+			145deg,
+			color-mix(in srgb, var(--color-surface-raised) 96%, transparent),
+			color-mix(in srgb, var(--color-surface-sunken) 96%, transparent)
+		);
+		box-shadow: 0 16px 44px color-mix(in srgb, var(--color-shadow) 55%, transparent);
+	}
+
+	.composer-shell:focus-within {
+		box-shadow: 0 0 30px color-mix(in srgb, var(--color-glow-cyan) 7%, transparent);
+	}
+
+	/* Filled send button: the deep teal gradient keeps white text readable in both themes. */
+	.send-button {
+		background: linear-gradient(
+			135deg,
+			color-mix(in srgb, var(--color-cyan-glow) 45%, var(--color-deep-navy)),
+			color-mix(in srgb, var(--color-cyan-glow) 30%, var(--color-surface-raised))
+		);
+		color: var(--color-soft-white);
+		box-shadow: 0 0 22px color-mix(in srgb, var(--color-cyan-glow) 20%, transparent);
+	}
+
+	.send-button:disabled {
+		background: color-mix(in srgb, var(--color-deep-navy) 50%, transparent);
+		color: var(--color-slate-gray);
+		box-shadow: none;
+	}
+
 	.composer-icon {
 		display: inline-flex;
 		width: 2.5rem;
@@ -250,17 +280,17 @@
 	}
 
 	.composer-icon:hover {
-		background: rgb(255 255 255 / 0.06);
+		background: color-mix(in srgb, var(--color-soft-white) 6%, transparent);
 		color: var(--color-pale-silver);
 	}
 
 	.active-private {
-		background: rgb(103 230 210 / 0.12);
+		background: color-mix(in srgb, var(--color-glow-cyan) 12%, transparent);
 		color: var(--color-cyan-glow);
 	}
 
 	.active-research {
-		background: rgb(173 156 255 / 0.15);
+		background: color-mix(in srgb, var(--color-glow-violet) 15%, transparent);
 		color: var(--color-violet-glow);
 	}
 

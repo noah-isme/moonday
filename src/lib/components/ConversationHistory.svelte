@@ -45,7 +45,7 @@
 </script>
 
 <div
-	class="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,rgba(16,42,40,0.72),rgba(6,23,22,0.45))] p-4"
+	class="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,color-mix(in_srgb,var(--color-surface-raised)_72%,transparent),color-mix(in_srgb,var(--color-deep-navy)_45%,transparent))] p-4"
 >
 	<div class="mb-4 flex items-center justify-between gap-3">
 		<div>
@@ -81,7 +81,7 @@
 			{@const isActive = chatStore.activeId === conversation.id}
 			<article
 				class="group relative rounded-2xl border p-3 transition-colors {isActive
-					? 'border-cyan-glow/35 bg-cyan-glow/10 shadow-[inset_3px_0_0_#67e6d2,0_0_22px_rgba(103,230,210,0.06)]'
+					? 'border-cyan-glow/35 bg-cyan-glow/10 shadow-[inset_3px_0_0_var(--color-glow-cyan),0_0_22px_color-mix(in_srgb,var(--color-glow-cyan)_6%,transparent)]'
 					: 'border-transparent bg-deep-navy/20 hover:border-cyan-glow/12 hover:bg-deep-navy/40'}"
 				aria-current={isActive ? 'page' : undefined}
 			>
@@ -170,7 +170,7 @@
 		}
 
 		:global(.icon-button:hover) {
-			background: rgb(255 255 255 / 0.06);
+			background: color-mix(in srgb, var(--color-soft-white) 6%, transparent);
 		}
 	}
 </style>

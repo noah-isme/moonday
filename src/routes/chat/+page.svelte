@@ -17,6 +17,7 @@
 	import ConversationHistory from '$lib/components/ConversationHistory.svelte';
 	import AvatarMoon from '$lib/components/AvatarMoon.svelte';
 	import Dialog from '$lib/components/Dialog.svelte';
+	import BreatheWithMe from '$lib/components/BreatheWithMe.svelte';
 	import {
 		BookOpenText,
 		History,
@@ -24,6 +25,7 @@
 		Settings2,
 		Volume2,
 		VolumeX,
+		Wind,
 		X
 	} from 'lucide-svelte';
 
@@ -40,8 +42,15 @@
 	let doNotRememberNextMessage = $state(false);
 	let coViewerOpen = $state(false);
 	let multimodalOpen = $state(false);
+	let breatheOpen = $state(false);
 
 	let activeConv = $derived(chatStore.activeConversation);
+
+	// Live moons take their persona from the active conversation (cleared on leave).
+	$effect(() => {
+		uiStore.setPersonaId(activeConv?.activeCharacterId ?? null);
+	});
+	onDestroy(() => uiStore.setPersonaId(null));
 	let messages = $derived(chatStore.activeMessages);
 	let lastAssistantId = $derived(
 		[...messages].reverse().find((message) => message.role === 'assistant')?.id
@@ -361,7 +370,7 @@
 							setHistoryDrawer(true);
 						}
 					}}
-					class="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-gray hover:bg-white/6 md:h-9 md:w-9 xl:hidden"
+					class="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-gray hover:bg-soft-white/6 md:h-9 md:w-9 xl:hidden"
 					title="Open conversation history"
 					aria-label="Open conversation history"
 				>
@@ -370,7 +379,7 @@
 				<button
 					type="button"
 					onclick={() => (historyPanelOpen = !historyPanelOpen)}
-					class="hidden h-9 w-9 items-center justify-center rounded-xl text-slate-gray hover:bg-white/6 xl:inline-flex"
+					class="hidden h-9 w-9 items-center justify-center rounded-xl text-slate-gray hover:bg-soft-white/6 xl:inline-flex"
 					title={historyPanelOpen ? 'Collapse conversation history' : 'Open conversation history'}
 					aria-label={historyPanelOpen
 						? 'Collapse conversation history'
@@ -387,7 +396,7 @@
 					type="button"
 					onclick={() => chatStore.createConversationArtifacts()}
 					disabled={!activeConv || chatStore.isThinking || chatStore.isStreaming}
-					class="hidden h-9 items-center gap-1.5 rounded-xl border border-white/8 px-3 text-xs font-semibold text-pale-silver hover:bg-white/5 disabled:opacity-50 sm:flex"
+					class="hidden h-9 items-center gap-1.5 rounded-xl border border-border-subtle px-3 text-xs font-semibold text-pale-silver hover:bg-soft-white/5 disabled:opacity-50 sm:flex"
 					title="Create conversation summary and action items"
 				>
 					<BookOpenText size={16} aria-hidden="true" />
@@ -410,6 +419,16 @@
 					{:else}
 						<VolumeX size={18} aria-hidden="true" />
 					{/if}
+				</button>
+				<button
+					type="button"
+					onclick={() => (breatheOpen = true)}
+					class="icon-button h-11 w-11 text-slate-gray md:h-9 md:w-9"
+					title="Breathe with me"
+					aria-label="Breathe with me"
+					aria-haspopup="dialog"
+				>
+					<Wind size={18} aria-hidden="true" />
 				</button>
 				<button
 					type="button"
@@ -452,6 +471,7 @@
 				</select>
 			</div>
 		</header>
+		<BreatheWithMe bind:open={breatheOpen} />
 
 		{#if chatStore.error}
 			<div
@@ -727,7 +747,7 @@
 		aria-label="Close conversation history"
 	></label>
 	<aside
-		class="absolute inset-y-0 left-0 z-40 hidden w-[min(320px,88vw)] overflow-hidden rounded-r-3xl border-r border-white/8 shadow-2xl peer-checked:block xl:hidden"
+		class="absolute inset-y-0 left-0 z-40 hidden w-[min(320px,88vw)] overflow-hidden rounded-r-3xl border-r border-border-subtle shadow-2xl peer-checked:block xl:hidden"
 		aria-label="Conversation history"
 	>
 		<ConversationHistory onSelect={handleSelectChat} />
@@ -742,7 +762,7 @@
 					setHistoryDrawer(false);
 				}
 			}}
-			class="absolute top-3 right-3 z-10 inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-gray hover:bg-white/6 md:h-9 md:w-9"
+			class="absolute top-3 right-3 z-10 inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-gray hover:bg-soft-white/6 md:h-9 md:w-9"
 			title="Close conversation history"
 			aria-label="Close conversation history"
 		>

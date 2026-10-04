@@ -10,6 +10,8 @@ type StartEmotion = { primaryEmotion: string; moodScore: number; confidence?: nu
 type SseOptions = {
 	tokens?: string[];
 	emotion?: StartEmotion;
+	/** `safety` payload on the start event (crisis flag). */
+	safety?: Record<string, unknown>;
 	/** Extra events emitted between `start` and the first token. */
 	afterStart?: Record<string, unknown>[];
 	/** How the stream ends: a `done` event (default), an `error` event, or nothing. */
@@ -24,13 +26,20 @@ const TERMINAL_EVENTS = {
 	none: []
 };
 
-function sseBody({ tokens = TOKENS, emotion, afterStart = [], end = 'done' }: SseOptions = {}) {
+function sseBody({
+	tokens = TOKENS,
+	emotion,
+	safety,
+	afterStart = [],
+	end = 'done'
+}: SseOptions = {}) {
 	const events = [
 		{
 			type: 'start',
 			conversationId: 'conv-1',
 			userMessageId: 'u1',
-			...(emotion ? { emotion } : {})
+			...(emotion ? { emotion } : {}),
+			...(safety ? { safety } : {})
 		},
 		...afterStart,
 		...tokens.map((content) => ({ type: 'token', content })),
@@ -173,6 +182,10 @@ function lastAssistant(store: ChatStore) {
 	return (store.messages['conv-1'] ?? []).filter((m) => m.role === 'assistant').pop();
 }
 
+function userMessage(store: ChatStore, id: string) {
+	return (store.messages['conv-1'] ?? []).find((m) => m.role === 'user' && m.id === id);
+}
+
 const SHORT_TOKENS = ['I ', 'hear ', 'you', '.'];
 const ANXIOUS: StartEmotion = { primaryEmotion: 'anxious', moodScore: -2, confidence: 0.8 };
 
@@ -205,6 +218,12 @@ describe('start emotion drives the moon in every streaming loop', () => {
 		expect(assistant?.content).toBe(SHORT_TOKENS.join(''));
 		expect(assistant?.emotionLabel).toBe('anxious');
 		expect(assistant?.emotionConfidence).toBe(0.8);
+		// The tag belongs to the user's message (re-keyed to the server ID by start).
+		const user = userMessage(store, 'u1');
+		expect(user?.content).toBe('hello');
+		expect(user?.emotionLabel).toBe('anxious');
+		expect(user?.emotionConfidence).toBe(0.8);
+		expect(user?.moodScore).toBe(-2);
 		expect(transitions).toEqual(['thinking', 'speaking', 'idle']);
 		expect(uiStore.activity).toBe('idle');
 		expect(pulse).toHaveBeenCalledTimes(SHORT_TOKENS.length);
@@ -223,8 +242,68 @@ describe('start emotion drives the moon in every streaming loop', () => {
 		expect(assistant?.content).toBe(SHORT_TOKENS.join(''));
 		expect(assistant?.emotionLabel).toBe('anxious');
 		expect(assistant?.emotionConfidence).toBe(0.8);
+		const user = userMessage(store, 'u1');
+		expect(user?.content).toBe('edited');
+		expect(user?.emotionLabel).toBe('anxious');
+		expect(user?.emotionConfidence).toBe(0.8);
 		expect(transitions).toEqual(['thinking', 'speaking', 'idle']);
 		expect(uiStore.activity).toBe('idle');
+	});
+
+	it('a safety-flagged start marks the user message and keeps the moon gentle', async () => {
+		const HAPPY = { primaryEmotion: 'happy', moodScore: 2, confidence: 0.8 };
+		mockFetchStreaming(64, {
+			tokens: SHORT_TOKENS,
+			emotion: HAPPY,
+			safety: { flagged: true, category: 'self', language: 'en' }
+		});
+		const transitions = recordActivity();
+		const store = newStore();
+
+		await store.sendMessage('I want to end my life');
+
+		const user = userMessage(store, 'u1');
+		expect(user?.safety).toEqual({ category: 'self', language: 'en' });
+		expect(uiStore.gentle).toBe(true);
+		// Affect is still applied while gentle; only sparkles/bounce are suppressed.
+		expect(uiStore.affect.label).toBe('happy');
+		const assistant = lastAssistant(store);
+		expect(assistant?.content).toBe(SHORT_TOKENS.join(''));
+		expect(assistant?.safety).toBeUndefined();
+		expect(transitions).toEqual(['thinking', 'speaking', 'idle']);
+		expect(uiStore.activity).toBe('idle');
+	});
+
+	it('an unflagged or malformed safety payload leaves the turn ungentle', async () => {
+		mockFetchStreaming(64, {
+			tokens: SHORT_TOKENS,
+			emotion: ANXIOUS,
+			safety: { flagged: false, category: 'self', language: 'en' }
+		});
+		const store = newStore();
+
+		await store.sendMessage('hello');
+
+		expect(userMessage(store, 'u1')?.safety).toBeUndefined();
+		expect(uiStore.gentle).toBe(false);
+	});
+
+	it('editMessage flags the edited user message and clears the flag on a neutral edit', async () => {
+		mockFetchStreaming(64, {
+			tokens: SHORT_TOKENS,
+			emotion: ANXIOUS,
+			safety: { flagged: true, category: 'others', language: 'id' }
+		});
+		const store = newStore(persistedTurn());
+
+		await store.editMessage('u1', 'edited');
+		expect(userMessage(store, 'u1')?.safety).toEqual({ category: 'others', language: 'id' });
+		expect(uiStore.gentle).toBe(true);
+
+		vi.restoreAllMocks();
+		mockFetchStreaming(64, { tokens: SHORT_TOKENS, emotion: ANXIOUS });
+		await store.editMessage('u1', 'edited again');
+		expect(userMessage(store, 'u1')?.safety).toBeUndefined();
 	});
 
 	it('rerollLastMessage uses UNKNOWN_CONFIDENCE when the start event has none', async () => {
@@ -243,6 +322,9 @@ describe('start emotion drives the moon in every streaming loop', () => {
 		expect(assistant?.content).toBe(SHORT_TOKENS.join(''));
 		expect(assistant?.emotionLabel).toBe('anxious');
 		expect(assistant?.emotionConfidence).toBe(UNKNOWN_CONFIDENCE);
+		const user = userMessage(store, 'u1');
+		expect(user?.emotionLabel).toBe('anxious');
+		expect(user?.emotionConfidence).toBe(UNKNOWN_CONFIDENCE);
 		expect(transitions).toEqual(['thinking', 'speaking', 'idle']);
 		expect(uiStore.activity).toBe('idle');
 	});
@@ -290,6 +372,32 @@ describe('start emotion drives the moon in every streaming loop', () => {
 			expect(uiStore.activity).toBe('idle');
 		}
 	);
+
+	it('sendMessage keeps its reply, emotion and safety card on its own conversation after a switch', async () => {
+		mockFetchStreaming(64, {
+			emotion: ANXIOUS,
+			safety: { flagged: true, category: 'self', language: 'en' }
+		});
+		const store = newStore();
+		const otherUserMessage: ChatMessage = {
+			id: 'other-user',
+			role: 'user',
+			content: 'A different conversation.',
+			persisted: true,
+			createdAt: new Date().toISOString()
+		};
+		store.messages['conv-2'] = [otherUserMessage];
+
+		const send = store.sendMessage('I want to end my life');
+		store.activeId = 'conv-2';
+		await send;
+
+		const user = userMessage(store, 'u1');
+		expect(user?.safety).toEqual({ category: 'self', language: 'en' });
+		expect(user?.emotionLabel).toBe('anxious');
+		expect(lastAssistant(store)?.content).toBe(TOKENS.join(''));
+		expect(store.messages['conv-2']).toEqual([otherUserMessage]);
+	});
 
 	it('rerollLastMessage keeps every token when the user switches conversation mid-stream', async () => {
 		mockFetchStreaming(64, { emotion: ANXIOUS });

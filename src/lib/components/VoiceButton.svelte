@@ -82,6 +82,6 @@
 
 <style>
 	.shadow-cyan-glow {
-		box-shadow: 0 0 15px rgba(34, 211, 238, 0.6);
+		box-shadow: 0 0 15px color-mix(in srgb, var(--color-glow-cyan) 60%, transparent);
 	}
 </style>
