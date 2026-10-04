@@ -894,17 +894,41 @@ src/lib/components/
 
 ### AvatarMoon.svelte
 
-The avatar should support states:
+The avatar has two independent layers.
+
+**Activity** is what MOONDAY is doing right now:
 
 ```txt
 idle
 listening
 thinking
 speaking
-happy
-concerned
-sleepy
 ```
+
+**Affect** is how MOONDAY is responding emotionally. It uses the same 12 labels as the emotion
+classifier, weighted by the classifier's confidence (low-confidence reads barely move the face;
+`neutral` never does):
+
+```txt
+neutral
+calm
+happy
+hopeful
+tired
+confused
+anxious
+sad
+angry
+overwhelmed
+lonely
+motivated
+```
+
+The two layers combine: the moon can be `speaking` while responding to `anxious`. The former
+single-state values map to affect as follows: `happy` → `happy`, `concerned` → `anxious` or `sad`
+(the concerned family), `sleepy` → `tired`.
+
+Affect is MOONDAY's tentative read of the user's message, never a diagnosis.
 
 Do not use complex 3D.
 
