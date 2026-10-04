@@ -3,11 +3,19 @@ import postgres from 'postgres';
 import * as schema from './schema';
 import { eq } from 'drizzle-orm';
 import { safeErrorMessage } from '../security/redaction';
+import { assertSafeDatabase, DEV_OR_TEST_DB_NAME } from './db-guard';
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
 	throw new Error('DATABASE_URL is not set');
 }
+// Runs before any connection is created.
+assertSafeDatabase(connectionString, {
+	allow: DEV_OR_TEST_DB_NAME,
+	env: process.env,
+	exemptInCi: false,
+	purpose: 'db:seed'
+});
 const client = postgres(connectionString);
 const db = drizzle(client, { schema });
 

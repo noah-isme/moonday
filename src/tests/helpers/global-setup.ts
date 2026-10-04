@@ -1,3 +1,5 @@
+import { env } from '$env/dynamic/private';
+import { assertSafeDatabase, TEST_DB_NAME } from '../../lib/server/db/db-guard';
 import { probeDatabase } from './probe-database';
 
 /**
@@ -6,6 +8,14 @@ import { probeDatabase } from './probe-database';
  * and console.* is intercepted at module scope, hence the direct stderr write.
  */
 export default async function setup() {
+	// Abort before any connection when DATABASE_URL points at a non-test database (CI exempt).
+	assertSafeDatabase(env.DATABASE_URL || process.env.DATABASE_URL, {
+		allow: TEST_DB_NAME,
+		env: process.env,
+		exemptInCi: true,
+		purpose: 'the test suite'
+	});
+
 	if (await probeDatabase()) return;
 
 	process.stderr.write(

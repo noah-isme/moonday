@@ -74,3 +74,28 @@ bun run db:seed
 ```sh
 psql "postgres://moonday:moonday@localhost:5433/moonday"
 ```
+
+## Separate databases
+
+Keep tests and manual experiments out of the database `.env` points at. Create extra databases in the same container:
+
+```sh
+docker exec moonday-postgres psql -U moonday -d postgres -c 'CREATE DATABASE moonday_dev'
+DATABASE_URL="postgres://moonday:moonday@localhost:5433/moonday_dev" bun run db:migrate
+DATABASE_URL="postgres://moonday:moonday@localhost:5433/moonday_dev" bun run db:seed
+```
+
+An explicit `DATABASE_URL` in the command wins over `.env`, so `.env` never has to change. To make the dev database your default, change one line in `.env`:
+
+```sh
+DATABASE_URL=postgres://moonday:moonday@localhost:5433/moonday_dev
+```
+
+Re-run `db:migrate` against each database after pulling new migrations.
+
+Safety rails:
+
+- Unit tests read `DATABASE_URL` from `.env.test.local` (gitignored) and abort before connecting when the database name does not match `(^|_)test($|_)`. The check is skipped when `CI` is set, because CI runs against a fresh database named `moonday`.
+- `db:seed` and `db:reset` refuse database names that do not match `(^|_)(test|dev)($|_)`, in CI as well.
+- Set `MOONDAY_ALLOW_NON_TEST_DB=1` to override either check deliberately.
+- The three formerly `.env`-bound suites (`chat.turn`, `cli.session`, `streaming`) now follow the same rule, so `.plans/emotional-moon/run-envbound.sh` is no longer needed.
