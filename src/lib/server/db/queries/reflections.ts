@@ -1,6 +1,6 @@
 import { db } from '../client';
-import { dailyReflections } from '../schema';
-import { eq, desc, and } from 'drizzle-orm';
+import { dailyReflections, weeklyReflections } from '../schema';
+import { eq, desc, and, asc } from 'drizzle-orm';
 
 export interface CreateReflectionInput {
 	userId: string;
@@ -66,4 +66,13 @@ export async function updateDailyReflection(id: string, input: UpdateReflectionI
 export async function deleteDailyReflection(id: string) {
 	const [result] = await db.delete(dailyReflections).where(eq(dailyReflections.id, id)).returning();
 	return result || null;
+}
+
+/** Every weekly reflection for a user, oldest week first. */
+export async function getWeeklyReflectionsByUserId(userId: string) {
+	return db
+		.select()
+		.from(weeklyReflections)
+		.where(eq(weeklyReflections.userId, userId))
+		.orderBy(asc(weeklyReflections.weekStart), asc(weeklyReflections.id));
 }

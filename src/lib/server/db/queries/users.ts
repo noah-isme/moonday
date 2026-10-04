@@ -25,6 +25,16 @@ export async function getUserById(id: string) {
 	return result || null;
 }
 
+/**
+ * The single local user, resolved the same way as the chat path
+ * (`getOrCreateDefaultUser` in `chat/profiles.ts`) but read-only:
+ * returns `null` instead of creating a user.
+ */
+export async function getDefaultUser() {
+	const [result] = await db.select().from(users).limit(1);
+	return result || null;
+}
+
 export async function updateUser(id: string, input: UpdateUserInput) {
 	const [result] = await db
 		.update(users)
