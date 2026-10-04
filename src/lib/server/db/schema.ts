@@ -89,6 +89,7 @@ export const messages = pgTable('messages', {
 	model: text('model'),
 	emotionLabel: text('emotion_label'),
 	moodScore: integer('mood_score'),
+	emotionConfidence: real('emotion_confidence'),
 	createdAt: timestamp('created_at').defaultNow().notNull()
 });
 

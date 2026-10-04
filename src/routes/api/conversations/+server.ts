@@ -184,7 +184,8 @@ export const POST: RequestHandler = async ({ request }) => {
 							provider: message.provider,
 							model: message.model,
 							emotionLabel: message.emotionLabel,
-							moodScore: message.moodScore
+							moodScore: message.moodScore,
+							emotionConfidence: message.emotionConfidence
 						}))
 					)
 					.returning();

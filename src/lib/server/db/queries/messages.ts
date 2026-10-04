@@ -10,6 +10,7 @@ export interface CreateMessageInput {
 	model?: string;
 	emotionLabel?: string;
 	moodScore?: number;
+	emotionConfidence?: number | null;
 }
 
 export async function createMessage(input: CreateMessageInput) {
@@ -22,7 +23,8 @@ export async function createMessage(input: CreateMessageInput) {
 			provider: input.provider,
 			model: input.model,
 			emotionLabel: input.emotionLabel,
-			moodScore: input.moodScore
+			moodScore: input.moodScore,
+			emotionConfidence: input.emotionConfidence
 		})
 		.returning();
 	return result;
@@ -36,12 +38,18 @@ export async function getMessagesByConversationId(conversationId: string) {
 		.orderBy(asc(messages.createdAt));
 }
 
-export async function updateMessageEmotion(id: string, emotionLabel: string, moodScore: number) {
+export async function updateMessageEmotion(
+	id: string,
+	emotionLabel: string,
+	moodScore: number,
+	emotionConfidence?: number | null
+) {
 	const [result] = await db
 		.update(messages)
 		.set({
 			emotionLabel,
-			moodScore
+			moodScore,
+			...(emotionConfidence !== undefined ? { emotionConfidence } : {})
 		})
 		.where(eq(messages.id, id))
 		.returning();

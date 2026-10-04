@@ -117,6 +117,8 @@ export type CompletedAssistantTurnOptions = {
 	latencyMs?: number;
 	emotionLabel: string | null;
 	moodScore: number | null;
+	/** Normalised classifier confidence for the responded-to user message. */
+	emotionConfidence?: number | null;
 	/** Reroll replacement is performed only after a new response is complete. */
 	replaceLastAssistant?: boolean;
 	signal?: AbortSignal;
@@ -138,6 +140,7 @@ export async function persistCompletedAssistantTurn({
 	latencyMs,
 	emotionLabel,
 	moodScore,
+	emotionConfidence = null,
 	replaceLastAssistant = false,
 	signal
 }: CompletedAssistantTurnOptions) {
@@ -166,7 +169,8 @@ export async function persistCompletedAssistantTurn({
 				provider,
 				model,
 				emotionLabel,
-				moodScore
+				moodScore,
+				emotionConfidence
 			})
 			.returning({ id: messages.id });
 		throwIfCancelled(signal);

@@ -64,6 +64,13 @@
 			"when": 1783620241080,
 			"tag": "0008_response_feedback",
 			"breakpoints": true
+		},
+		{
+			"idx": 9,
+			"version": "7",
+			"when": 1791108432199,
+			"tag": "0009_message_emotion_confidence",
+			"breakpoints": true
 		}
 	]
 }
