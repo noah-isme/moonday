@@ -61,6 +61,8 @@ const fixedMessages = {
 			conversationId: 'conv-1',
 			role: 'user',
 			content: 'I have too many open thoughts and want to find one small next step.',
+			emotionLabel: 'hopeful',
+			emotionConfidence: 0.8,
 			createdAt: '2026-07-23T09:29:00.000Z'
 		},
 		{
@@ -342,5 +344,29 @@ test.describe('MOONDAY Visual Regression Tests', () => {
 	test('Settings page matches visual snapshot', async ({ page }) => {
 		await gotoStable(page, '/settings');
 		await expect(page).toHaveScreenshot('settings-page.png', { fullPage: true });
+	});
+
+	test.describe('light theme', () => {
+		test.beforeEach(async ({ page }) => {
+			await page.addInitScript(() => {
+				try {
+					localStorage.setItem('moonday_settings', JSON.stringify({ theme: 'light' }));
+				} catch {
+					// Storage is unavailable on about:blank; the real navigation re-runs this.
+				}
+			});
+		});
+
+		test('Home page (light) matches visual snapshot', async ({ page }) => {
+			await gotoStable(page, '/');
+			await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+			await expect(page).toHaveScreenshot('home-page-light.png', { fullPage: true });
+		});
+
+		test('Settings page (light) matches visual snapshot', async ({ page }) => {
+			await gotoStable(page, '/settings');
+			await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+			await expect(page).toHaveScreenshot('settings-page-light.png', { fullPage: true });
+		});
 	});
 });

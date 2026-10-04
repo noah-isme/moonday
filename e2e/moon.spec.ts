@@ -114,3 +114,42 @@ test.describe('reduced motion', () => {
 		await expect(page.locator(RUNNING_MOON)).toHaveCount(0);
 	});
 });
+
+test.describe('breathe with me', () => {
+	test.use({ contextOptions: { reducedMotion: 'no-preference' } });
+
+	test('the overlay moon is the only running moon, and Escape hands back to the page moon', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await expect(page.locator(RUNNING_MOON)).toHaveCount(1, { timeout: 15_000 });
+
+		await page.getByRole('button', { name: 'Breathe with me' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Breathe with me' });
+		await expect(dialog).toBeVisible();
+		await expect(page.locator(RUNNING_MOON)).toHaveCount(1);
+		await expect(dialog.locator(RUNNING_MOON)).toHaveCount(1);
+		await expect(dialog.getByText(/Breathe (in|out)…/)).toBeVisible();
+
+		await page.keyboard.press('Escape');
+		await expect(dialog).toBeHidden();
+		await expect(page.locator(RUNNING_MOON)).toHaveCount(1);
+	});
+
+	test('opens from the chat header', async ({ page }) => {
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await page.goto('/chat');
+		await page.waitForLoadState('networkidle');
+
+		await page.getByRole('button', { name: 'Breathe with me' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Breathe with me' });
+		await expect(dialog).toBeVisible();
+		await expect(dialog.locator(RUNNING_MOON)).toHaveCount(1, { timeout: 15_000 });
+		await expect(page.locator(RUNNING_MOON)).toHaveCount(1);
+
+		await dialog.getByRole('button', { name: 'Stop' }).click();
+		await expect(dialog).toBeHidden();
+	});
+});
