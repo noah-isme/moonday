@@ -1,23 +1,10 @@
+import { EMOTION_LABELS, type EmotionLabel } from '$lib/emotion/palette';
 import { aiRouter } from '../ai/router';
 import { logError, logWarn } from '../logging';
 import type { EmotionAnalysis } from './types';
 
-export const EMOTIONS = [
-	'calm',
-	'happy',
-	'hopeful',
-	'tired',
-	'confused',
-	'anxious',
-	'sad',
-	'angry',
-	'overwhelmed',
-	'lonely',
-	'motivated',
-	'neutral'
-] as const;
-
-export type EmotionLabel = (typeof EMOTIONS)[number];
+export const EMOTIONS = EMOTION_LABELS;
+export type { EmotionLabel };
 
 export function parseEmotionResponse(content: string): EmotionAnalysis {
 	try {
