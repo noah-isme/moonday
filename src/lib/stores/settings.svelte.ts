@@ -3,9 +3,15 @@ import {
 	DEFAULT_AI_MODEL,
 	DEFAULT_AI_PROVIDER,
 	DEFAULT_PROVIDER_MODELS,
-	PROVIDER_NAMES,
 	type ProviderName
 } from '$lib/config/provider-defaults';
+import {
+	SETTINGS_STORAGE_KEY,
+	parseSettings,
+	sanitizeEmergencyNumber,
+	serializeSettings,
+	type ThemePreference
+} from '$lib/settings/persistence';
 
 export class SettingsStore {
 	provider = $state<ProviderName>(DEFAULT_AI_PROVIDER);
@@ -19,62 +25,32 @@ export class SettingsStore {
 	proactiveCheckInsEnabled = $state<boolean>(true);
 	proactiveCheckInFrequency = $state<'daily' | 'weekdays'>('daily');
 	proactiveCheckInTime = $state<'morning' | 'afternoon' | 'evening'>('morning');
+	localEmergencyNumber = $state<string>('');
+	theme = $state<ThemePreference>('dark');
+	checkInRemindersEnabled = $state<boolean>(false);
 
 	constructor() {
 		if (browser) {
-			const saved = localStorage.getItem('moonday_settings');
-			if (saved) {
-				try {
-					const parsed = JSON.parse(saved);
-					if (PROVIDER_NAMES.includes(parsed.provider)) this.provider = parsed.provider;
-					if (parsed.model) this.model = parsed.model;
-					if (parsed.responseLanguage) this.responseLanguage = parsed.responseLanguage;
-					if (parsed.voiceInputEnabled !== undefined)
-						this.voiceInputEnabled = parsed.voiceInputEnabled;
-					if (parsed.voiceOutputEnabled !== undefined)
-						this.voiceOutputEnabled = parsed.voiceOutputEnabled;
-					if (
-						typeof parsed.voiceRate === 'number' &&
-						parsed.voiceRate >= 0.7 &&
-						parsed.voiceRate <= 1.3
-					)
-						this.voiceRate = parsed.voiceRate;
-					if (typeof parsed.voiceName === 'string') this.voiceName = parsed.voiceName;
-					if (parsed.memoryExtractionEnabled !== undefined)
-						this.memoryExtractionEnabled = parsed.memoryExtractionEnabled;
-					if (parsed.proactiveCheckInsEnabled !== undefined)
-						this.proactiveCheckInsEnabled = parsed.proactiveCheckInsEnabled;
-					if (
-						parsed.proactiveCheckInFrequency === 'daily' ||
-						parsed.proactiveCheckInFrequency === 'weekdays'
-					)
-						this.proactiveCheckInFrequency = parsed.proactiveCheckInFrequency;
-					if (['morning', 'afternoon', 'evening'].includes(parsed.proactiveCheckInTime))
-						this.proactiveCheckInTime = parsed.proactiveCheckInTime;
-				} catch (e) {
-					console.error('Failed to parse saved settings:', e);
-				}
-			}
+			const saved = parseSettings(localStorage.getItem(SETTINGS_STORAGE_KEY));
+			this.provider = saved.provider;
+			this.model = saved.model;
+			this.responseLanguage = saved.responseLanguage;
+			this.voiceInputEnabled = saved.voiceInputEnabled;
+			this.voiceOutputEnabled = saved.voiceOutputEnabled;
+			this.voiceRate = saved.voiceRate;
+			this.voiceName = saved.voiceName;
+			this.memoryExtractionEnabled = saved.memoryExtractionEnabled;
+			this.proactiveCheckInsEnabled = saved.proactiveCheckInsEnabled;
+			this.proactiveCheckInFrequency = saved.proactiveCheckInFrequency;
+			this.proactiveCheckInTime = saved.proactiveCheckInTime;
+			this.localEmergencyNumber = saved.localEmergencyNumber;
+			this.theme = saved.theme;
+			this.checkInRemindersEnabled = saved.checkInRemindersEnabled;
 
 			// Auto save settings when changed
 			$effect.root(() => {
 				$effect(() => {
-					localStorage.setItem(
-						'moonday_settings',
-						JSON.stringify({
-							provider: this.provider,
-							model: this.model,
-							responseLanguage: this.responseLanguage,
-							voiceInputEnabled: this.voiceInputEnabled,
-							voiceOutputEnabled: this.voiceOutputEnabled,
-							voiceRate: this.voiceRate,
-							voiceName: this.voiceName,
-							memoryExtractionEnabled: this.memoryExtractionEnabled,
-							proactiveCheckInsEnabled: this.proactiveCheckInsEnabled,
-							proactiveCheckInFrequency: this.proactiveCheckInFrequency,
-							proactiveCheckInTime: this.proactiveCheckInTime
-						})
-					);
+					localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(serializeSettings(this)));
 				});
 			});
 		}
@@ -123,6 +99,18 @@ export class SettingsStore {
 
 	setProactiveCheckInTime(time: 'morning' | 'afternoon' | 'evening') {
 		this.proactiveCheckInTime = time;
+	}
+
+	setLocalEmergencyNumber(value: string) {
+		this.localEmergencyNumber = sanitizeEmergencyNumber(value);
+	}
+
+	setTheme(theme: ThemePreference) {
+		this.theme = theme;
+	}
+
+	setCheckInRemindersEnabled(enabled: boolean) {
+		this.checkInRemindersEnabled = enabled;
 	}
 
 	async clearAllData() {
