@@ -74,7 +74,10 @@ vi.mock('$lib/server/ai/router', () => {
 			model: 'mock-chat'
 		};
 	});
-	return { aiRouter: { generateChat }, AIRouter: class {} };
+	// `route` is only reached by the web variant path (reroll), which falls back to
+	// the routed provider when the mocked result already names one.
+	const route = vi.fn(() => ({ provider: 'deepseek' as const, model: 'mock-chat' }));
+	return { aiRouter: { generateChat, route }, AIRouter: class {} };
 });
 
 const memoryState = vi.hoisted(() => ({
@@ -99,32 +102,65 @@ vi.mock('$lib/server/memory/extract', () => ({
 	})
 }));
 
-vi.mock('$env/dynamic/private', async () => {
-	const fs = await import('fs');
-	const pathMod = await import('path');
-	const dotenvPath = pathMod.default.resolve(process.cwd(), '.env');
-	let databaseUrl = 'postgres://moonday:moonday@localhost:5433/moonday';
-	try {
-		const dotenvContent = fs.readFileSync(dotenvPath, 'utf8');
-		const match = dotenvContent.match(/DATABASE_URL=["']?([^"'\s]+)["']?/);
-		if (match) databaseUrl = match[1];
-	} catch {
-		if (process.env.DATABASE_URL) databaseUrl = process.env.DATABASE_URL;
-	}
-	return {
-		env: {
-			DATABASE_URL: databaseUrl,
+vi.mock('$env/dynamic/private', async (importOriginal) =>
+	(await import('./helpers/env-mock')).mockPrivateEnv(
+		(await importOriginal()) as { env: Record<string, string | undefined> },
+		{
 			ENABLE_VECTOR_SEARCH: 'true',
 			ENABLE_MEMORY_EXTRACTION: 'true',
 			ENCRYPTION_KEY: 'abcdefghijklmnopqrstuvwxyz123456'
 		}
-	};
-});
+	)
+);
 
 import { classifyChatTurnError, runChatTurn, type ChatTurnEvent } from '../lib/server/chat/turn';
 import { db, client } from '../lib/server/db/client';
 import { users, conversations, messages, memories } from '../lib/server/db/schema';
 import { eq, and, desc } from 'drizzle-orm';
+import type { RequestEvent } from '@sveltejs/kit';
+import { POST as chatPOST } from '../routes/api/chat/+server';
+
+function chatRequestEvent(body: Record<string, unknown>) {
+	const request = new Request('http://localhost/api/chat', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(body)
+	});
+	return {
+		request,
+		params: {},
+		route: { id: '/api/chat' },
+		url: new URL(request.url),
+		platform: undefined,
+		locals: {},
+		cookies: { get: () => undefined, set: () => {}, delete: () => {} },
+		fetch: () => Promise.resolve(new Response()),
+		getClientAddress: () => '127.0.0.1'
+	} as unknown as RequestEvent<Record<string, string>, '/api/chat'>;
+}
+
+async function readSseEvents(response: Response): Promise<Array<Record<string, unknown>>> {
+	const reader = response.body!.getReader();
+	const decoder = new TextDecoder();
+	let buffer = '';
+	const events: Array<Record<string, unknown>> = [];
+	while (true) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		buffer += decoder.decode(value, { stream: true });
+		const lines = buffer.split(/\r?\n/);
+		buffer = lines.pop() || '';
+		for (const line of lines) {
+			if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)));
+		}
+	}
+	return events;
+}
+
+async function userMessageRow(id: string) {
+	const [row] = await db.select().from(messages).where(eq(messages.id, id));
+	return row;
+}
 
 async function collectEvents(
 	gen: AsyncGenerator<ChatTurnEvent, void, unknown>
@@ -262,6 +298,154 @@ describe.skipIf(!databaseAvailable)('chat turn service', () => {
 		const start = events[0];
 		if (start?.type !== 'start') throw new Error('expected start event');
 		expect(start.emotion.confidence).toBe(0.9);
+	});
+
+	it('persists the start-event confidence on the user row and the reply', async () => {
+		routerState.emotion = { ...routerState.emotion, primaryEmotion: 'hopeful', confidence: 0.73 };
+		const events = await collectEvents(runChatTurn({ message: 'store my confidence' }));
+		const start = events[0];
+		const done = events.at(-1);
+		if (start?.type !== 'start') throw new Error('expected start event');
+		if (done?.type !== 'done') throw new Error('expected done event');
+
+		expect(start.emotion.confidence).toBe(0.73);
+		const userRow = await userMessageRow(start.userMessageId);
+		expect(userRow.emotionLabel).toBe('hopeful');
+		expect(userRow.emotionConfidence).toBe(start.emotion.confidence);
+		const [reply] = await assistantMessages(done.conversationId);
+		expect(reply.emotionLabel).toBe('hopeful');
+		expect(reply.emotionConfidence).toBe(0.73);
+	});
+
+	it('clamps or drops an invalid model confidence instead of failing the turn', async () => {
+		routerState.emotion = { ...routerState.emotion, confidence: 7 };
+		const clamped = await collectEvents(runChatTurn({ message: 'too confident' }));
+		const clampedStart = clamped[0];
+		if (clampedStart?.type !== 'start') throw new Error('expected start event');
+		expect(clamped.at(-1)?.type).toBe('done');
+		expect(clampedStart.emotion.confidence).toBe(1);
+		expect((await userMessageRow(clampedStart.userMessageId)).emotionConfidence).toBe(1);
+
+		// A numeric string survives the classifier's isNaN check; it must not reach Postgres.
+		routerState.emotion = { ...routerState.emotion, confidence: '0.7' };
+		const dropped = await collectEvents(runChatTurn({ message: 'stringly confident' }));
+		const droppedStart = dropped[0];
+		if (droppedStart?.type !== 'start') throw new Error('expected start event');
+		expect(dropped.at(-1)?.type).toBe('done');
+		expect(droppedStart.emotion.confidence).toBeUndefined();
+		expect((await userMessageRow(droppedStart.userMessageId)).emotionConfidence).toBeNull();
+	});
+
+	it('replays the stored confidence on the reroll start event', async () => {
+		routerState.emotion = { ...routerState.emotion, primaryEmotion: 'anxious', confidence: 0.64 };
+		const events = await collectEvents(runChatTurn({ message: 'reroll my confidence' }));
+		const done = events.at(-1);
+		if (done?.type !== 'done') throw new Error('expected done event');
+
+		const response = await chatPOST(
+			chatRequestEvent({
+				conversationId: done.conversationId,
+				message: 'reroll my confidence',
+				reroll: true,
+				stream: true
+			})
+		);
+		expect(response.status).toBe(200);
+		const sse = await readSseEvents(response);
+		const start = sse.find((event) => event.type === 'start') as
+			{ emotion: { primaryEmotion: string; confidence?: number } } | undefined;
+		expect(start?.emotion).toMatchObject({ primaryEmotion: 'anxious', confidence: 0.64 });
+		expect(sse.at(-1)?.type).toBe('done');
+		// The classifier is not re-run on reroll; the value comes from the stored row.
+		expect(routerState.calls.filter((call) => call.taskType === 'emotional_reason')).toHaveLength(
+			1
+		);
+	});
+
+	describe('crisis safety flag', () => {
+		const GUIDANCE_MARKER = '[Safety Reply Guidance]';
+
+		function systemPromptOfChatCall(): string {
+			const chatCall = routerState.calls.find((call) => call.taskType === 'daily_chat');
+			const chatMessages = chatCall?.options.messages as Array<{ role: string; content: string }>;
+			return chatMessages[0].content;
+		}
+
+		it('flags the start event and appends the guidance after the persona sections', async () => {
+			const events = await collectEvents(runChatTurn({ message: 'I want to end my life' }));
+			const start = events[0];
+			if (start?.type !== 'start') throw new Error('expected start event');
+			expect(start.safety).toEqual({ flagged: true, category: 'self', language: 'en' });
+			expect(events.at(-1)?.type).toBe('done');
+
+			const systemPrompt = systemPromptOfChatCall();
+			expect(systemPrompt).toContain(GUIDANCE_MARKER);
+			// Last instruction wins: the guidance block ends the system prompt.
+			expect(systemPrompt.trimEnd().endsWith('speak plainly and kindly.')).toBe(true);
+			const guidanceAt = systemPrompt.indexOf(GUIDANCE_MARKER);
+			expect(systemPrompt.indexOf('[Character Style Guide]')).toBeGreaterThan(-1);
+			expect(guidanceAt).toBeGreaterThan(systemPrompt.indexOf('[Character Style Guide]'));
+			expect(guidanceAt).toBeGreaterThan(systemPrompt.indexOf('[Contextual Information]'));
+		});
+
+		it('keeps the safety flag on start when the provider errors after start', async () => {
+			routerState.tokens = ['unused'];
+			routerState.streamFailAfter = 0;
+			routerState.streamFailWith = { message: 'fetch failed', status: 503 };
+
+			const events = await collectEvents(runChatTurn({ message: 'I want to end my life' }));
+			expect(events.map((event) => event.type)).toEqual(['start', 'error']);
+			const start = events[0];
+			if (start?.type !== 'start') throw new Error('expected start event');
+			expect(start.safety).toMatchObject({ flagged: true, category: 'self' });
+		});
+
+		it('reports Indonesian for an Indonesian message', async () => {
+			const events = await collectEvents(runChatTurn({ message: 'aku merasa ingin mati saja' }));
+			const start = events[0];
+			if (start?.type !== 'start') throw new Error('expected start event');
+			expect(start.safety).toEqual({ flagged: true, category: 'self', language: 'id' });
+		});
+
+		it('omits the safety key and the guidance for a neutral message', async () => {
+			const events = await collectEvents(runChatTurn({ message: 'what a calm afternoon' }));
+			const start = events[0];
+			if (start?.type !== 'start') throw new Error('expected start event');
+			expect(start).not.toHaveProperty('safety');
+			expect(systemPromptOfChatCall()).not.toContain(GUIDANCE_MARKER);
+		});
+
+		it('flags a reroll from the stored user text and appends the guidance', async () => {
+			const events = await collectEvents(runChatTurn({ message: 'I want to end my life' }));
+			const done = events.at(-1);
+			if (done?.type !== 'done') throw new Error('expected done event');
+			routerState.calls = [];
+
+			const response = await chatPOST(
+				chatRequestEvent({
+					conversationId: done.conversationId,
+					// The reroll body text is not what the check runs on.
+					message: 'try again',
+					reroll: true,
+					stream: true
+				})
+			);
+			expect(response.status).toBe(200);
+			const sse = await readSseEvents(response);
+			const start = sse.find((event) => event.type === 'start');
+			expect(start?.safety).toEqual({ flagged: true, category: 'self', language: 'en' });
+			expect(sse.at(-1)?.type).toBe('done');
+			expect(systemPromptOfChatCall()).toContain(GUIDANCE_MARKER);
+		});
+
+		it('includes safety in the non-stream JSON response', async () => {
+			const response = await chatPOST(
+				chatRequestEvent({ message: 'I want to end my life', stream: false })
+			);
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as Record<string, unknown>;
+			expect(body.safety).toEqual({ flagged: true, category: 'self', language: 'en' });
+		});
 	});
 
 	it('recalls memories through the shared retriever and honors opt-out', async () => {

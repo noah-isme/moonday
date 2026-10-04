@@ -16,6 +16,10 @@ registerCleanup(() => client.end());
  * the web client lists and continues.
  */
 
+/** Printed once when the turn's crisis check flagged the message. Never diagnostic. */
+export const CLI_SAFETY_RESOURCE_LINE =
+	'If you might be in danger, please reach someone you trust or local emergency services.';
+
 export type TurnOutcome = {
 	ok: boolean;
 	cancelled: boolean;
@@ -108,6 +112,10 @@ export async function runTurnToStdout(
 			switch (event.type) {
 				case 'start':
 					conversationId = event.conversationId;
+					if (event.safety) {
+						// One plain line on stderr so stdout stays the reply alone.
+						console.error(CLI_SAFETY_RESOURCE_LINE);
+					}
 					if (io.debug) {
 						console.error(`[debug] conversation ${redactSensitiveText(event.conversationId)}`);
 						if (event.usedMemories.length) {

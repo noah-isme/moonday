@@ -37,26 +37,10 @@ function createMockChatEvent(request: Request): RequestEvent<Record<string, stri
 	} as unknown as RequestEvent<Record<string, string>, '/api/chat'>;
 }
 
-vi.mock('$env/dynamic/private', async () => {
-	const fs = await import('fs');
-	const path = await import('path');
-	const dotenvPath = path.default.resolve(process.cwd(), '.env');
-	let databaseUrl = 'postgres://buroq_user:buroq_pass@localhost:5433/moonday';
-	try {
-		const dotenvContent = fs.readFileSync(dotenvPath, 'utf8');
-		const match = dotenvContent.match(/DATABASE_URL=["']?([^"'\s]+)["']?/);
-		if (match) {
-			databaseUrl = match[1];
-		}
-	} catch {
-		if (process.env.DATABASE_URL) {
-			databaseUrl = process.env.DATABASE_URL;
-		}
-	}
-
-	return {
-		env: {
-			DATABASE_URL: databaseUrl,
+vi.mock('$env/dynamic/private', async (importOriginal) =>
+	(await import('./helpers/env-mock')).mockPrivateEnv(
+		(await importOriginal()) as { env: Record<string, string | undefined> },
+		{
 			DEEPSEEK_API_KEY: 'mock-deepseek-key',
 			ANTHROPIC_API_KEY: 'mock-claude-key',
 			GROQ_API_KEY: 'mock-groq-key',
@@ -67,8 +51,8 @@ vi.mock('$env/dynamic/private', async () => {
 			ENABLE_MEMORY_EXTRACTION: 'true',
 			ENCRYPTION_KEY: 'abcdefghijklmnopqrstuvwxyz123456'
 		}
-	};
-});
+	)
+);
 
 // Helper to mock readable stream responses
 function createMockStreamResponse(chunks: string[]) {

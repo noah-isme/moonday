@@ -26,20 +26,14 @@ vi.mock('$lib/server/chat/turn', () => ({
 	})
 }));
 
-vi.mock('$env/dynamic/private', async () => {
-	const fs = await import('fs');
-	const pathMod = await import('path');
-	const dotenvPath = pathMod.default.resolve(process.cwd(), '.env');
-	let databaseUrl = 'postgres://moonday:moonday@localhost:5433/moonday';
-	try {
-		const dotenvContent = fs.readFileSync(dotenvPath, 'utf8');
-		const match = dotenvContent.match(/DATABASE_URL=["']?([^"'\s]+)["']?/);
-		if (match) databaseUrl = match[1];
-	} catch {
-		if (process.env.DATABASE_URL) databaseUrl = process.env.DATABASE_URL;
-	}
-	return { env: { DATABASE_URL: databaseUrl, ENCRYPTION_KEY: 'abcdefghijklmnopqrstuvwxyz123456' } };
-});
+vi.mock('$env/dynamic/private', async (importOriginal) =>
+	(await import('./helpers/env-mock')).mockPrivateEnv(
+		(await importOriginal()) as { env: Record<string, string | undefined> },
+		{
+			ENCRYPTION_KEY: 'abcdefghijklmnopqrstuvwxyz123456'
+		}
+	)
+);
 
 import {
 	formatRelativeTime,
@@ -47,6 +41,7 @@ import {
 	resolveConversationFromRows,
 	resolveConversation,
 	runTurnToStdout,
+	CLI_SAFETY_RESOURCE_LINE,
 	type ConversationSummary
 } from '../cli/session';
 import { CliError } from '../cli/errors';
@@ -296,6 +291,54 @@ describe('runTurnToStdout', () => {
 
 		await runTurnToStdout({ message: 'hi' });
 		expect(errors.join('\n')).toContain('memory suggestion: "Likes tea"');
+	});
+
+	it('prints one plain resource line on stderr when the turn is safety-flagged', async () => {
+		const doneEvent = {
+			type: 'done',
+			conversationId: 'conv-s',
+			conversationTitle: null,
+			assistantMessageId: 'a1',
+			userMessageId: 'u1',
+			provider: 'deepseek',
+			model: 'm',
+			pendingMemories: []
+		};
+		const startEvent = {
+			type: 'start',
+			conversationId: 'conv-s',
+			userMessageId: 'u1',
+			emotion: { primaryEmotion: 'sad', moodScore: -3 },
+			usedMemories: []
+		};
+		const run = async (start: Record<string, unknown>) => {
+			turnControl.events = [start, { type: 'token', content: 'I am here.' }, doneEvent];
+			const writes: string[] = [];
+			const errors: string[] = [];
+			vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown) => {
+				writes.push(String(chunk));
+				return true;
+			}) as typeof process.stdout.write);
+			vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+				errors.push(args.join(' '));
+			});
+			await runTurnToStdout({ message: 'hi' });
+			vi.restoreAllMocks();
+			return { stdout: writes.join(''), stderr: errors };
+		};
+
+		const flagged = await run({
+			...startEvent,
+			safety: { flagged: true, category: 'self', language: 'en' }
+		});
+		expect(flagged.stdout).toBe('I am here.\n');
+		expect(flagged.stderr).toEqual([CLI_SAFETY_RESOURCE_LINE]);
+		expect(CLI_SAFETY_RESOURCE_LINE).toBe(
+			'If you might be in danger, please reach someone you trust or local emergency services.'
+		);
+
+		const neutral = await run(startEvent);
+		expect(neutral.stderr).not.toContain(CLI_SAFETY_RESOURCE_LINE);
 	});
 
 	it('cancels the turn when the abort signal fires mid-stream', async () => {

@@ -11,6 +11,7 @@ import { refreshConversationSummary } from '$lib/server/conversations/summary';
 import { extractMemories } from '$lib/server/memory/extract';
 import type { ExtractedMemory } from '$lib/server/memory/types';
 import { logError } from '$lib/server/logging';
+import { toStoredConfidence } from '$lib/server/emotion/confidence';
 import {
 	closeAsyncIterator,
 	generateAndPersistConversationTitle,
@@ -19,7 +20,7 @@ import {
 	persistCompletedAssistantTurn,
 	throwIfCancelled
 } from './lifecycle';
-import { classifyChatTurnError, type ChatTurnError } from './turn';
+import { classifyChatTurnError, type ChatTurnError, type ChatTurnSafety } from './turn';
 
 export type ChatVariantEvent =
 	| {
@@ -29,6 +30,7 @@ export type ChatVariantEvent =
 			userMessageId: string;
 			emotion: { primaryEmotion: string; moodScore: number; confidence?: number };
 			usedMemories: Array<{ id: string; title: string; type: string }>;
+			safety?: ChatTurnSafety;
 	  }
 	| { type: 'token'; content: string }
 	| { type: 'status'; message: string }
@@ -56,6 +58,8 @@ export type ChatVariantOptions = {
 		shouldStoreMemory: boolean;
 	};
 	usedMemories: Array<{ id: string; title: string; type: string }>;
+	/** Crisis flag computed by the route (guidance is already in `chatMessages`). */
+	safety?: ChatTurnSafety;
 	chatMessages: ChatMessage[];
 	historyRecords: Array<{
 		role: 'system' | 'user' | 'assistant';
@@ -96,6 +100,7 @@ export async function* runChatVariant(
 		userMessage,
 		emotion,
 		usedMemories,
+		safety,
 		chatMessages,
 		historyRecords,
 		provider: requestedProvider,
@@ -142,7 +147,8 @@ export async function* runChatVariant(
 				moodScore: emotion.moodScore,
 				confidence: emotion.confidence
 			},
-			usedMemories
+			usedMemories,
+			...(safety ? { safety } : {})
 		});
 		throwIfCancelled(signal);
 
@@ -226,6 +232,7 @@ export async function* runChatVariant(
 			latencyMs: finalResult?.latencyMs,
 			emotionLabel: emotion.primaryEmotion,
 			moodScore: emotion.moodScore,
+			emotionConfidence: toStoredConfidence(emotion.confidence),
 			replaceLastAssistant: reroll,
 			signal
 		});
