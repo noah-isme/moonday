@@ -1,23 +1,8 @@
-import { drizzle } from 'drizzle-orm/postgres-js';
-import postgres from 'postgres';
 import * as schema from './schema';
 import { eq } from 'drizzle-orm';
 import { safeErrorMessage } from '../security/redaction';
+import { createDatabase, type MoondayDatabase } from './connect';
 import { assertSafeDatabase, DEV_OR_TEST_DB_NAME } from './db-guard';
-
-const connectionString = process.env.DATABASE_URL;
-if (!connectionString) {
-	throw new Error('DATABASE_URL is not set');
-}
-// Runs before any connection is created.
-assertSafeDatabase(connectionString, {
-	allow: DEV_OR_TEST_DB_NAME,
-	env: process.env,
-	exemptInCi: false,
-	purpose: 'db:seed'
-});
-const client = postgres(connectionString);
-const db = drizzle(client, { schema });
 
 const defaultCharacters = [
 	{
@@ -253,7 +238,8 @@ Your style should feel like a calm moonlit navigator, not a corporate assistant.
 	}
 ];
 
-export async function seed() {
+/** Seeds default characters and a user. Uses the caller's connection and closes nothing. */
+export async function seed(db: MoondayDatabase) {
 	console.log('Seeding default character profiles...');
 	for (const char of defaultCharacters) {
 		const existing = await db
@@ -309,13 +295,38 @@ export async function seed() {
 	}
 
 	console.log('Seeding complete.');
-	// Close connections
-	await client.end();
+}
+
+async function runSeed() {
+	const connectionString = process.env.DATABASE_URL;
+	if (!connectionString) {
+		throw new Error('DATABASE_URL is not set');
+	}
+	// Runs before any connection is created.
+	assertSafeDatabase(connectionString, {
+		allow: DEV_OR_TEST_DB_NAME,
+		env: process.env,
+		exemptInCi: false,
+		purpose: 'db:seed'
+	});
+	// autoMigrate lets a fresh PGlite directory be seeded before the dev server ever ran;
+	// the factory ignores it for Postgres URLs. MOONDAY_PGLITE_AUTO_MIGRATE=0 opts out, as in client.ts.
+	const handle = await createDatabase(connectionString, {
+		schema,
+		quiet: true,
+		autoMigrate: process.env.MOONDAY_PGLITE_AUTO_MIGRATE !== '0'
+	});
+	try {
+		await seed(handle.db);
+	} finally {
+		await handle.close();
+	}
 }
 
 // Execute if run directly
 if (import.meta.url.endsWith(process.argv[1]) || process.argv[1].endsWith('seed.ts')) {
-	seed()
+	runSeed()
+		// process.exit stays as a backstop in case anything keeps the event loop alive.
 		.then(() => process.exit(0))
 		.catch((err) => {
 			console.error(`Seeding failed: ${safeErrorMessage(err)}`);

@@ -37,7 +37,7 @@
 		"test": "npm run test:unit -- --run",
 		"db:push": "drizzle-kit push",
 		"db:generate": "drizzle-kit generate",
-		"db:migrate": "drizzle-kit migrate",
+		"db:migrate": "bun src/lib/server/db/migrate.ts",
 		"db:migrate:runtime": "bun src/lib/server/db/migrate.ts",
 		"config:validate:staging": "bun src/cli/validate-staging-config.ts",
 		"db:studio": "drizzle-kit studio",
@@ -55,6 +55,8 @@
 		"tts:logs": "docker compose -f docker-compose.kokoro.yml logs -f kokoro-tts"
 	},
 	"devDependencies": {
+		"@electric-sql/pglite": "^0.5.8",
+		"@electric-sql/pglite-pgvector": "^0.0.9",
 		"@eslint/js": "^10.0.1",
 		"@playwright/test": "^1.61.1",
 		"@sveltejs/adapter-node": "^5.5.7",

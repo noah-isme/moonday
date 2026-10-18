@@ -36,5 +36,10 @@ Bun.plugin({
 			exports: dynamicEnv,
 			loader: 'object'
 		}));
+		// `client.ts` reads `building` to skip opening PGlite during `vite build`.
+		build.module('$app/environment', () => ({
+			exports: { building: false, dev: false, browser: false, version: '' },
+			loader: 'object'
+		}));
 	}
 });

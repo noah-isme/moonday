@@ -129,4 +129,132 @@ describe('explicit database migration runner', () => {
 			migrationsFolder: DEFAULT_MIGRATIONS_FOLDER
 		});
 	});
+	describe('postgres path is pinned (staging runner)', () => {
+		it('connects once to MIGRATION_DATABASE_URL in preference to DATABASE_URL', async () => {
+			vi.spyOn(console, 'log').mockImplementation(() => {});
+
+			await expect(
+				runMigrationCommand({
+					MIGRATION_DATABASE_URL: 'postgres://migration@example.test/moonday',
+					DATABASE_URL: 'postgres://app@example.test/moonday'
+				})
+			).resolves.toBe(0);
+
+			expect(mocks.postgres).toHaveBeenCalledTimes(1);
+			expect(mocks.postgres).toHaveBeenCalledWith('postgres://migration@example.test/moonday', {
+				max: 1,
+				onnotice: expect.any(Function)
+			});
+		});
+
+		it('falls back to DATABASE_URL when no migration URL is set', async () => {
+			vi.spyOn(console, 'log').mockImplementation(() => {});
+
+			await expect(
+				runMigrationCommand({
+					MIGRATION_DATABASE_URL: '  ',
+					DATABASE_URL: 'postgres://app@example.test/moonday'
+				})
+			).resolves.toBe(0);
+
+			expect(mocks.postgres).toHaveBeenCalledTimes(1);
+			expect(mocks.postgres).toHaveBeenCalledWith('postgres://app@example.test/moonday', {
+				max: 1,
+				onnotice: expect.any(Function)
+			});
+		});
+
+		it('throws the configuration error with the existing message when neither URL is set', async () => {
+			const previousMigration = process.env.MIGRATION_DATABASE_URL;
+			const previousApplication = process.env.DATABASE_URL;
+			delete process.env.MIGRATION_DATABASE_URL;
+			delete process.env.DATABASE_URL;
+			try {
+				await expect(runMigrations()).rejects.toThrow(MigrationConfigurationError);
+				await expect(runMigrations()).rejects.toThrow(
+					'MIGRATION_DATABASE_URL or DATABASE_URL must be set before running database migrations.'
+				);
+			} finally {
+				if (previousMigration !== undefined) process.env.MIGRATION_DATABASE_URL = previousMigration;
+				if (previousApplication !== undefined) process.env.DATABASE_URL = previousApplication;
+			}
+			expect(mocks.postgres).not.toHaveBeenCalled();
+		});
+
+		it('builds the drizzle client without a schema and migrates the default folder', async () => {
+			await runMigrations({ connectionString: 'postgres://migration@example.test/moonday' });
+
+			expect(mocks.drizzle).toHaveBeenCalledTimes(1);
+			expect(mocks.drizzle.mock.calls[0]).toHaveLength(1);
+			expect(mocks.migrate).toHaveBeenCalledTimes(1);
+			expect(mocks.migrate).toHaveBeenCalledWith(expect.anything(), {
+				migrationsFolder: DEFAULT_MIGRATIONS_FOLDER
+			});
+			expect(mocks.end).toHaveBeenCalledTimes(1);
+			expect(mocks.end).toHaveBeenCalledWith({ timeout: 5 });
+		});
+
+		it('closes the connection exactly once when the migrator throws', async () => {
+			mocks.migrate.mockRejectedValueOnce(new Error('migration failed'));
+
+			await expect(
+				runMigrations({ connectionString: 'postgres://migration@example.test/moonday' })
+			).rejects.toThrow('migration failed');
+			expect(mocks.end).toHaveBeenCalledTimes(1);
+			expect(mocks.end).toHaveBeenCalledWith({ timeout: 5 });
+		});
+
+		it('returns 0 and logs the success line', async () => {
+			const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+			await expect(
+				runMigrationCommand({ DATABASE_URL: 'postgres://app@example.test/moonday' })
+			).resolves.toBe(0);
+			expect(output).toHaveBeenCalledWith('Database migrations completed successfully.');
+		});
+
+		it('returns 1 and logs the failure line without the URL', async () => {
+			mocks.migrate.mockRejectedValueOnce(
+				new Error('relation failed at postgres://migration:top-secret@example.test/moonday')
+			);
+			const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+			const errorOutput = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+			await expect(
+				runMigrationCommand({
+					DATABASE_URL: 'postgres://migration:top-secret@example.test/moonday'
+				})
+			).resolves.toBe(1);
+
+			expect(output).not.toHaveBeenCalled();
+			expect(errorOutput).toHaveBeenCalledTimes(1);
+			const message = String(errorOutput.mock.calls[0]?.[0]);
+			expect(message).toBe(
+				'Database migration failed: relation failed at postgres://[REDACTED]@example.test/moonday'
+			);
+			expect(message).not.toContain('top-secret');
+		});
+
+		it('keeps the runner free of the schema and $env so it runs under plain bun', () => {
+			const source = readFileSync(new URL('../lib/server/db/migrate.ts', import.meta.url), 'utf8');
+
+			expect(source).not.toMatch(/from '\.\/schema'/);
+			expect(source).not.toMatch(/import\s+\*\s+as\s+schema/);
+			expect(source).not.toMatch(/from '\$env\//);
+			expect(source).not.toMatch(/import .*env-shim/);
+		});
+	});
+
+	it(
+		'migrates a pglite: URL in process and never calls postgres',
+		{ timeout: 60_000 },
+		async () => {
+			await runMigrations({ connectionString: 'pglite:memory' });
+
+			expect(mocks.postgres).not.toHaveBeenCalled();
+			expect(mocks.drizzle).not.toHaveBeenCalled();
+			expect(mocks.migrate).not.toHaveBeenCalled();
+			expect(mocks.end).not.toHaveBeenCalled();
+		}
+	);
 });

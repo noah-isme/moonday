@@ -1,10 +1,9 @@
-import { drizzle } from 'drizzle-orm/postgres-js';
-import postgres from 'postgres';
 import { gte, sql } from 'drizzle-orm';
 import * as schema from './schema';
 import { aiProviderLogs, responseFeedback } from './schema';
 import { RESPONSE_FEEDBACK_LABELS, type ResponseFeedbackType } from '../../types/feedback';
 import { safeErrorMessage } from '../security/redaction';
+import { createDatabase } from './connect';
 
 /**
  * Read back the two signals MOONDAY already collects but never surfaces:
@@ -41,8 +40,14 @@ async function report() {
 	const days = parseDays(process.argv.slice(2));
 	const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
-	const client = postgres(connectionString!);
-	const db = drizzle(client, { schema });
+	// Same options as db:seed/db:reset; autoMigrate only applies to PGlite URLs, and
+	// MOONDAY_PGLITE_AUTO_MIGRATE=0 opts out, as in client.ts.
+	const handle = await createDatabase(connectionString!, {
+		schema,
+		quiet: true,
+		autoMigrate: process.env.MOONDAY_PGLITE_AUTO_MIGRATE !== '0'
+	});
+	const { db } = handle;
 
 	try {
 		console.log(`\nMOONDAY report — last ${days} days (since ${since.toISOString().slice(0, 10)})`);
@@ -131,7 +136,7 @@ async function report() {
 
 		console.log('');
 	} finally {
-		await client.end();
+		await handle.close();
 	}
 }
 

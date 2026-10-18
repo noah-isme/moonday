@@ -39,3 +39,5 @@ settings.yml
 /CODEBUDDY.md
 /graphify-out/
 
+# Local PGlite data
+.pglite/

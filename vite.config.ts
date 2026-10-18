@@ -32,7 +32,23 @@ export default defineConfig({
 	server: {
 		host: '127.0.0.1',
 		port: 5180,
-		strictPort: true
+		strictPort: true,
+		watch: {
+			// PGlite writes its data directory continuously; never trigger HMR for it.
+			ignored: ['**/.pglite/**']
+		}
+	},
+	optimizeDeps: {
+		exclude: ['@electric-sql/pglite', '@electric-sql/pglite-pgvector']
+	},
+	ssr: {
+		external: [
+			'@electric-sql/pglite',
+			'@electric-sql/pglite-pgvector',
+			'drizzle-orm/pglite',
+			// connect.ts runs PGlite migrations itself and reads the files via this module.
+			'drizzle-orm/migrator'
+		]
 	},
 	test: {
 		expect: { requireAssertions: true },

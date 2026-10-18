@@ -19,7 +19,8 @@ export default async function setup() {
 	if (await probeDatabase()) return;
 
 	process.stderr.write(
-		'\n  Postgres is not reachable at DATABASE_URL.' +
-			'\n  Database-backed suites are being SKIPPED — start it with `bun run db:up`.\n\n'
+		'\n  The database is not reachable at DATABASE_URL.' +
+			'\n  Database-backed suites are being SKIPPED — start Postgres with `bun run db:up`,' +
+			'\n  or use `DATABASE_URL=pglite:memory`.\n\n'
 	);
 }

@@ -1,9 +1,9 @@
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
-import { drizzle } from 'drizzle-orm/postgres-js';
-import { migrate as migrateDatabase } from 'drizzle-orm/postgres-js/migrator';
-import postgres from 'postgres';
 import { safeErrorMessage } from '../security/redaction';
+// No schema is passed or imported: this runner must stay free of `$env` so CI and staging
+// can run it under plain bun with no env shim.
+import { createDatabase } from './connect';
 
 export const DEFAULT_MIGRATIONS_FOLDER = fileURLToPath(new URL('./migrations', import.meta.url));
 
@@ -53,18 +53,14 @@ export function resolveMigrationDatabaseUrl(
 export async function runMigrations(options: MigrationRunnerOptions = {}): Promise<void> {
 	const connectionString =
 		nonEmpty(options.connectionString) ?? resolveMigrationDatabaseUrl(process.env);
-	const sqlClient = postgres(connectionString, {
-		max: 1,
-		onnotice: () => {}
-	});
-	const database = drizzle(sqlClient);
+	// postgres: a short-lived `max: 1` connection with notices silenced.
+	// pglite: an in-process instance (sibling lock) migrated with the PGlite runner.
+	const handle = await createDatabase(connectionString, { quiet: true, max: 1 });
 
 	try {
-		await migrateDatabase(database, {
-			migrationsFolder: options.migrationsFolder ?? DEFAULT_MIGRATIONS_FOLDER
-		});
+		await handle.migrate(options.migrationsFolder ?? DEFAULT_MIGRATIONS_FOLDER);
 	} finally {
-		await sqlClient.end({ timeout: 5 });
+		await handle.close({ timeout: 5 });
 	}
 }
 
