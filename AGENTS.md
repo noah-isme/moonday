@@ -1030,7 +1030,7 @@ Add scripts to `package.json`:
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"db:generate": "drizzle-kit generate",
-		"db:migrate": "drizzle-kit migrate",
+		"db:migrate": "bun src/lib/server/db/migrate.ts",
 		"db:studio": "drizzle-kit studio",
 		"db:push": "drizzle-kit push"
 	}

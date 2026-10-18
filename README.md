@@ -64,20 +64,20 @@ To put `moonday` on your PATH, run `bun link` in the project root.
 
 - SvelteKit + Svelte + Tailwind CSS
 - Bun
-- PostgreSQL + Drizzle ORM, with pgvector-ready memory storage
+- PostgreSQL + Drizzle ORM, with pgvector-ready memory storage (embedded PGlite for local development, no Docker needed)
 - Web Speech API for initial voice support
 
 ## Local development
 
-1. Start local PostgreSQL with `bun run db:up`.
-2. Create a local environment file from the project example and add your AI provider credentials.
-3. Install dependencies and start the app:
+1. Create a local environment file from the project example and add your AI provider credentials. The example selects an embedded PGlite database (`DATABASE_URL="pglite:./.pglite/dev"`), so no Docker or separate database server is needed.
+2. Install dependencies and start the app:
 
 ```sh
 bun install
-bun run db:migrate
 bun run dev
 ```
+
+PGlite applies pending migrations automatically when it opens. `bun run db:seed` is optional and creates the initial character profiles; run it while the dev server is stopped, because only one process can open a PGlite data directory at a time.
 
 The checked-in default route is Groq with `openai/gpt-oss-20b`. Override
 `DEFAULT_AI_PROVIDER` and `DEFAULT_AI_MODEL` together when selecting another
@@ -86,7 +86,7 @@ content. Memory embeddings are best-effort: semantic search is used when the
 local model is available, with deterministic lexical retrieval as a safe
 fallback; `bun run db:backfill-embeddings` can populate missing vectors later.
 
-For Docker, pgvector, database reset, and `psql` instructions, see [Local PostgreSQL with Docker](docs/local-postgres.md).
+For PGlite details, the optional Docker PostgreSQL setup, database reset, and `psql` instructions, see [Local database](docs/local-postgres.md).
 
 MOONDAY can be installed as a desktop app from Chrome or Edge, shows a small offline page when the local server is not running, and can show optional in-app check-in reminders while it is open. See [Installable app and check-in reminders](docs/installable-app.md).
 

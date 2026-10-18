@@ -41,14 +41,14 @@ bun run test:e2e:update                    # rewrite visual snapshots
 Database and services:
 
 ```sh
-bun run db:up / db:down     # Postgres via Docker (docker-compose.postgres.yml)
-bun run db:migrate          # apply migrations
+bun run db:up / db:down     # optional Docker Postgres (docker-compose.postgres.yml); not needed for PGlite
+bun run db:migrate          # bun src/lib/server/db/migrate.ts, both drivers; MIGRATION_DATABASE_URL wins over DATABASE_URL
 bun run db:generate         # generate a migration from schema changes
-bun run db:push             # push schema directly (dev)
-bun run db:studio           # Drizzle Studio
+bun run db:push             # push schema directly (dev); Postgres only, not PGlite
+bun run db:studio           # Drizzle Studio; Postgres only, not PGlite
 bun run db:seed             # src/lib/server/db/seed.ts
 bun run db:reset            # TRUNCATE ... CASCADE on all tables — does not drop the database
-bun run db:report           # read-only: response feedback and per-provider usage
+bun run db:report           # response feedback and per-provider usage; read-only on Postgres, but on PGlite it opens (and migrates) the data directory
 bun run db:report -- --days=90   # defaults to the last 30 days
 bun run search:up / search:down   # SearXNG
 bun run tts:up / tts:up:gpu / tts:down / tts:logs   # Kokoro TTS
@@ -73,14 +73,25 @@ differs from the routing table, depending on which keys are set.
 
 ### Database
 
-Drizzle over `postgres`, wired up in `src/lib/server/db/client.ts`.
+Drizzle, wired up in `src/lib/server/db/client.ts` through the connection factory in
+`src/lib/server/db/connect.ts`. The driver is chosen by the `DATABASE_URL` scheme: `postgres:` uses
+`postgres-js`; `pglite:<path>` (default `pglite:./.pglite/dev`) or `pglite:memory` uses embedded
+PGlite with pgvector, so local development needs no Docker. Only one process may open a PGlite
+directory at a time, enforced by a sibling `.lock` file (`.pglite/dev.lock`). Stop `bun run dev`
+before running `db:seed`, `db:reset`, `db:report`, or the terminal client against the same directory.
+`db:push` and `db:studio` work on Postgres only.
 
-`client.ts` only creates the Drizzle/Postgres client. Runtime application startup
-does not apply schema migrations implicitly; use the explicit
-`bun run db:migrate` command locally or `bun run db:migrate:runtime` during the
-reviewed staging deployment. This keeps migration failures visible at the
-deployment boundary and prevents every server import from attempting a schema
-change.
+To migrate Postgres, use the explicit `bun run db:migrate` command locally (it runs
+`src/lib/server/db/migrate.ts` for both drivers and checks `MIGRATION_DATABASE_URL` before
+`DATABASE_URL`, so pass `MIGRATION_DATABASE_URL=` explicitly when switching databases) or
+`bun run db:migrate:runtime` during the reviewed staging deployment.
+This keeps migration failures visible at the deployment boundary and prevents every server import
+from attempting a schema change.
+
+Runtime startup still never applies migrations to a Postgres database. The one exception is PGlite
+(`pglite:<path>` or `pglite:memory`): the connection factory applies pending migrations on open
+because the instance is a per-developer local file or memory with no deployment boundary; set
+`MOONDAY_PGLITE_AUTO_MIGRATE=0` to opt out.
 
 Tables in `schema.ts`: `users`, `user_profiles`, `character_profiles`, `conversations`, `messages`,
 `mood_logs`, `memories`, `memory_embeddings`, `daily_reflections`, `ai_provider_logs`.
