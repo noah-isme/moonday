@@ -44,7 +44,11 @@ export default defineConfig({
 	webServer: {
 		command: `bun run dev -- --host 127.0.0.1 --port ${playwrightPort}`,
 		url: playwrightBaseUrl,
+		// Local runs default to their own PGlite directory so e2e never touches .pglite/dev;
+		// CI passes its Postgres URL through the environment. With reuseExistingServer, a dev
+		// server already running on the port is reused with whatever database it opened.
 		reuseExistingServer: !process.env.CI,
+		env: { DATABASE_URL: process.env.DATABASE_URL ?? 'pglite:./.pglite/e2e' },
 		timeout: 120000
 	}
 });
