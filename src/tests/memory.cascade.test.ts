@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { databaseAvailable } from './helpers/database';
 import type { RequestEvent } from '@sveltejs/kit';
-import { db, client } from '../lib/server/db/client';
+import { closeDatabase, db } from '../lib/server/db/client';
 import {
 	conversations,
 	messages,
@@ -75,7 +75,7 @@ describe.skipIf(!databaseAvailable)('Memory Cascade and Truncation Sweeper Tests
 			await db.delete(conversations).where(eq(conversations.id, testConversationId));
 		}
 		// Close DB connection
-		await client.end();
+		await closeDatabase();
 	});
 
 	afterEach(() => {

@@ -114,7 +114,7 @@ vi.mock('$env/dynamic/private', async (importOriginal) =>
 );
 
 import { classifyChatTurnError, runChatTurn, type ChatTurnEvent } from '../lib/server/chat/turn';
-import { db, client } from '../lib/server/db/client';
+import { closeDatabase, db } from '../lib/server/db/client';
 import { users, conversations, messages, memories } from '../lib/server/db/schema';
 import { eq, and, desc } from 'drizzle-orm';
 import type { RequestEvent } from '@sveltejs/kit';
@@ -206,7 +206,7 @@ describe.skipIf(!databaseAvailable)('chat turn service', () => {
 
 	afterAll(async () => {
 		await db.delete(users).where(eq(users.displayName, 'Local User'));
-		await client.end();
+		await closeDatabase();
 	});
 
 	it('streams chunks in order, then completes with metadata', async () => {

@@ -1,7 +1,7 @@
 import '../../../cli/env-shim';
 
 const { backfillMissingMemoryEmbeddings } = await import('../memory/backfill');
-const { client } = await import('./client');
+const { closeDatabase } = await import('./client');
 
 function parseLimit(argv: string[]): number {
 	const index = argv.findIndex((value) => value === '--limit' || value.startsWith('--limit='));
@@ -20,5 +20,5 @@ try {
 		`Embedding backfill complete: ${result.embedded}/${result.scanned} embedded, ${result.failed} failed.`
 	);
 } finally {
-	await client.end();
+	await closeDatabase();
 }

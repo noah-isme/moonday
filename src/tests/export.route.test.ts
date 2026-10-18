@@ -3,7 +3,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { eq, sql } from 'drizzle-orm';
 import { databaseAvailable } from './helpers/database';
 import { GET } from '../routes/api/export/+server';
-import { client, db } from '../lib/server/db/client';
+import { closeDatabase, db } from '../lib/server/db/client';
 import {
 	conversations,
 	dailyReflections,
@@ -112,7 +112,7 @@ describe.skipIf(!databaseAvailable)('GET /api/export', () => {
 		if (userId) await db.delete(users).where(eq(users.id, userId));
 		vi.unstubAllEnvs();
 		setTestKeyOverride(null);
-		await client.end();
+		await closeDatabase();
 	});
 
 	it('returns the complete JSON export with download headers', async () => {

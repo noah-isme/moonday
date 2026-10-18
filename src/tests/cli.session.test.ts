@@ -45,7 +45,7 @@ import {
 	type ConversationSummary
 } from '../cli/session';
 import { CliError } from '../cli/errors';
-import { db, client } from '../lib/server/db/client';
+import { closeDatabase, db } from '../lib/server/db/client';
 import { users, conversations } from '../lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 import { getOrCreateDefaultUser } from '../lib/server/chat/profiles';
@@ -133,7 +133,7 @@ describe.skipIf(!databaseAvailable)('conversation resolution', () => {
 
 	afterAll(async () => {
 		await db.delete(users).where(eq(users.displayName, 'Local User'));
-		await client.end();
+		await closeDatabase();
 	});
 
 	it('resolves by id prefix, by recency, and fails clearly', async () => {

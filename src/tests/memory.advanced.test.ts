@@ -3,7 +3,7 @@ import { databaseAvailable } from './helpers/database';
 import { isSensitiveContent } from '../lib/server/memory/extract';
 import { saveMemory, deleteMemory, clearAllLocalData } from '../lib/server/memory/save';
 import { embeddingService } from '../lib/server/ai/embeddings';
-import { db, client } from '../lib/server/db/client';
+import { closeDatabase, db } from '../lib/server/db/client';
 import { users, conversations, moodLogs, dailyReflections } from '../lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 import { getMemoryById, getMemoriesByUserId } from '../lib/server/db/queries/memories';
@@ -29,7 +29,7 @@ describe.skipIf(!databaseAvailable)('Advanced Memory Engine Features', () => {
 		if (testUserId) {
 			await db.delete(users).where(eq(users.id, testUserId));
 		}
-		await client.end();
+		await closeDatabase();
 	});
 
 	describe('Sensitivity Filter Rules (isSensitiveContent)', () => {

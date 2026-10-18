@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { databaseAvailable } from './helpers/database';
-import { db, client } from '../lib/server/db/client';
+import { closeDatabase, db } from '../lib/server/db/client';
 import { users } from '../lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 import { saveMemory, clearAllLocalData } from '../lib/server/memory/save';
@@ -29,7 +29,7 @@ describe.skipIf(!databaseAvailable)('Hybrid Memory Retrieve Engine', () => {
 			await clearAllLocalData(testUserId);
 			await db.delete(users).where(eq(users.id, testUserId));
 		}
-		await client.end();
+		await closeDatabase();
 	});
 
 	it('should retrieve, rank, filter and format memories correctly', async () => {

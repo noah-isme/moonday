@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { databaseAvailable } from './helpers/database';
 import type { RequestEvent } from '@sveltejs/kit';
 import { GET as trendsGET } from '../routes/api/journal/trends/+server';
-import { db, client } from '../lib/server/db/client';
+import { closeDatabase, db } from '../lib/server/db/client';
 import { users, moodLogs } from '../lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 
@@ -47,7 +47,7 @@ describe.skipIf(!databaseAvailable)('Journal Trends API Route Chronological Chec
 
 	afterAll(async () => {
 		await db.delete(users).where(eq(users.displayName, 'Local User'));
-		await client.end();
+		await closeDatabase();
 	});
 
 	it('should return mood logs sorted chronologically in ascending order', async () => {

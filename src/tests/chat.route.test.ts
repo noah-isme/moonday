@@ -4,7 +4,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { POST as chatPOST } from '../routes/api/chat/+server';
 import { POST as moodPOST } from '../routes/api/mood/+server';
 import { POST as reflectionPOST } from '../routes/api/reflections/+server';
-import { db, client } from '../lib/server/db/client';
+import { closeDatabase, db } from '../lib/server/db/client';
 import { users } from '../lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 
@@ -75,7 +75,7 @@ describe.skipIf(!databaseAvailable)('API Route Validation & Security', () => {
 
 	afterAll(async () => {
 		await db.delete(users).where(eq(users.displayName, 'Local User'));
-		await client.end();
+		await closeDatabase();
 	});
 
 	it('should reject malformed JSON in chat route', async () => {

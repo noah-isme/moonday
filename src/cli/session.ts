@@ -1,5 +1,5 @@
 import { db } from '$lib/server/db';
-import { client } from '$lib/server/db/client';
+import { closeDatabase } from '$lib/server/db/client';
 import { conversations } from '$lib/server/db/schema';
 import { desc, eq } from 'drizzle-orm';
 import { runChatTurn, type ChatTurnEvent, type ChatTurnOptions } from '$lib/server/chat/turn';
@@ -7,8 +7,8 @@ import { getOrCreateDefaultUser } from '$lib/server/chat/profiles';
 import { CliError, redactSensitiveText, safeErrorMessage, toCliError } from './errors';
 import { registerCleanup } from './lifecycle';
 
-// Closing the postgres client lets the process exit after the command finishes.
-registerCleanup(() => client.end());
+// Closing the database lets the process exit after the command finishes.
+registerCleanup(() => closeDatabase());
 
 /**
  * Terminal-side helpers that bind the chat turn service to stdout and to the
