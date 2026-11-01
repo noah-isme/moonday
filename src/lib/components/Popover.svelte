@@ -5,7 +5,8 @@
 		open = $bindable(false),
 		children,
 		trigger,
-		placement = 'bottom-start'
+		placement = 'bottom-start',
+		side = 'top'
 	} = $props<{
 		open?: boolean;
 		children: Snippet;
@@ -19,6 +20,8 @@
 			]
 		>;
 		placement?: 'bottom-start' | 'bottom-end';
+		/** Which side of the trigger the content opens on. */
+		side?: 'top' | 'bottom';
 	}>();
 
 	let triggerRef = $state<HTMLDivElement | null>(null);
@@ -71,7 +74,7 @@
 	<div
 		bind:this={contentRef}
 		class="absolute z-40 {placement === 'bottom-end' ? 'right-0' : 'left-0'}"
-		style="bottom: calc(100% + 0.5rem);"
+		style={side === 'bottom' ? 'top: calc(100% + 0.5rem);' : 'bottom: calc(100% + 0.5rem);'}
 	>
 		{@render children()}
 	</div>

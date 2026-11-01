@@ -1,5 +1,8 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { page } from '$app/state';
+	import { resolveRoute } from '$app/paths';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import { memoryStore, type Memory } from '$lib/stores/memory.svelte';
 	import { uiStore } from '$lib/stores/ui.svelte';
 	import Dialog from '$lib/components/Dialog.svelte';
@@ -58,8 +61,42 @@
 		[7, 9]
 	];
 
+	// `/memories?focus=<id>` (from the chat's "What MOONDAY knows" chips): scroll to and
+	// briefly highlight that memory, or say it is gone.
+	let highlightedId = $state<string | null>(null);
+	let focusStatus = $state<string | null>(null);
+	let highlightTimer: ReturnType<typeof setTimeout> | null = null;
+
+	async function focusMemory(id: string) {
+		if (!memoryStore.list.some((memory) => memory.id === id)) {
+			focusStatus = 'That memory is no longer saved.';
+			return;
+		}
+		focusStatus = null;
+		await tick();
+		const card = document.querySelector<HTMLElement>(`[data-memory-id="${CSS.escape(id)}"]`);
+		if (!card) return;
+		card.scrollIntoView({
+			behavior: prefersReducedMotion.current ? 'auto' : 'smooth',
+			block: 'center'
+		});
+		card.focus({ preventScroll: true });
+		highlightedId = id;
+		if (highlightTimer) clearTimeout(highlightTimer);
+		highlightTimer = setTimeout(() => {
+			highlightedId = null;
+			highlightTimer = null;
+		}, 2000);
+	}
+
 	onMount(() => {
-		void memoryStore.loadMemories();
+		const focusId = page.url.searchParams.get('focus');
+		void memoryStore.loadMemories().then(() => {
+			if (focusId) void focusMemory(focusId);
+		});
+		return () => {
+			if (highlightTimer) clearTimeout(highlightTimer);
+		};
 	});
 
 	// Get unique memory types present
@@ -222,6 +259,8 @@
 		{@render constellation('hidden h-24 w-56 shrink-0 text-cyan-glow sm:block')}
 	</div>
 
+	<p role="status" class="text-sm text-slate-gray empty:hidden">{focusStatus ?? ''}</p>
+
 	<!-- Filter and Search Toolbar -->
 	<div class="ambient-panel space-y-4 rounded-3xl p-5 shadow-xl md:p-6">
 		<div class="flex flex-col md:flex-row gap-4 items-center justify-between">
@@ -289,7 +328,12 @@
 	<div class="grid grid-cols-1 md:grid-cols-2 gap-5">
 		{#each filteredMemories as memory (memory.id)}
 			<div
-				class="cinematic-card relative space-y-3 rounded-3xl p-5 transition-colors duration-300 hover:border-cyan-glow/20 md:p-6"
+				data-memory-id={memory.id}
+				tabindex="-1"
+				class="cinematic-card relative space-y-3 rounded-3xl p-5 transition-colors duration-300 hover:border-cyan-glow/20 focus:outline-none md:p-6 {highlightedId ===
+				memory.id
+					? 'ring-2 ring-cyan-glow/40'
+					: ''}"
 			>
 				{#if editingId === memory.id}
 					<!-- Editing state Card Form -->
@@ -459,9 +503,15 @@
 				{:else}
 					<p class="text-sm font-semibold text-pale-silver">Nothing saved yet.</p>
 					<p class="text-sm max-w-sm mx-auto mt-1">
-						Talk to MOONDAY and useful context will be kept here automatically. You can edit or
-						remove anything it saves.
+						While you chat, MOONDAY may suggest a memory. Each one waits for your approval, and
+						anything saved can be edited or forgotten here.
 					</p>
+					<a
+						href={resolveRoute('/chat')}
+						class="primary-action mt-4 inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-bold md:min-h-9"
+					>
+						Go to chat
+					</a>
 				{/if}
 			</div>
 		{/each}

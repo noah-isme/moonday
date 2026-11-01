@@ -4,6 +4,7 @@
 	import { voiceStore } from '$lib/stores/voice.svelte';
 	import { chatStore } from '$lib/stores/chat.svelte';
 	import { uiStore } from '$lib/stores/ui.svelte';
+	import { shouldSubmitOnEnter } from '$lib/chat/composer';
 	import { BrainCircuit, Globe2, LoaderCircle, Paperclip, Send, Sparkles, X } from 'lucide-svelte';
 
 	let {
@@ -53,7 +54,7 @@
 
 	// Submit on Enter key (without Shift)
 	function handleKeyDown(event: KeyboardEvent) {
-		if (event.key === 'Enter' && !event.shiftKey) {
+		if (shouldSubmitOnEnter(event)) {
 			event.preventDefault();
 			handleSend();
 		}
@@ -168,9 +169,8 @@
 			onfocus={() => uiStore.setComposerFocused(true)}
 			onblur={() => uiStore.setComposerFocused(false)}
 			placeholder={voiceStore.isListening ? 'Listening…' : 'Share a thought…'}
-			disabled={isThinking}
 			rows="1"
-			class="max-h-36 min-h-11 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-base leading-6 text-soft-white placeholder:text-slate-gray disabled:opacity-50"
+			class="max-h-36 min-h-11 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-base leading-6 text-soft-white placeholder:text-slate-gray"
 		></textarea>
 
 		<div class="flex shrink-0 items-center gap-1">
@@ -179,11 +179,11 @@
 				onclick={onToggleDoNotRemember}
 				class="composer-icon mobile-secondary-tool {doNotRemember ? 'active-private' : ''}"
 				title={doNotRemember
-					? 'Memory suggestions disabled for this message'
-					: 'Do not remember this message'}
+					? 'Memory suggestions are off for this message'
+					: "Don't suggest memories from this message"}
 				aria-label={doNotRemember
-					? 'Allow memory suggestions for this message'
-					: 'Do not remember this message'}
+					? 'Memory suggestions are off for this message'
+					: "Don't suggest memories from this message"}
 				aria-pressed={doNotRemember}
 			>
 				<BrainCircuit size={18} aria-hidden="true" />
@@ -216,6 +216,12 @@
 			</button>
 		</div>
 	</div>
+
+	{#if doNotRemember}
+		<p class="mt-2 px-3 text-xs text-slate-gray">
+			This message won't be used for memory suggestions.
+		</p>
+	{/if}
 
 	{#if voiceStore.errorMessage}
 		<div

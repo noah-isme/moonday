@@ -21,6 +21,11 @@
 		onSelect?.(id);
 	}
 
+	async function startConversation() {
+		const conversation = await chatStore.createNewConversation();
+		if (conversation) onSelect?.(conversation.id);
+	}
+
 	function startRename(conversation: Conversation) {
 		renameId = conversation.id;
 		renameValue = conversation.title;
@@ -145,6 +150,17 @@
 				<p class="mt-1 max-w-[16rem] text-xs">
 					When you start talking with MOONDAY, your conversations will gather here.
 				</p>
+				<p class="mt-1 max-w-[16rem] text-xs">
+					Each conversation keeps its own thread. MOONDAY only suggests memories — you decide what
+					it keeps.
+				</p>
+				<button
+					type="button"
+					class="primary-action mt-4 inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-bold md:min-h-9"
+					onclick={startConversation}
+				>
+					Start a conversation
+				</button>
 			</div>
 		{/each}
 	</div>

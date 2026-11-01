@@ -17,10 +17,14 @@
 	import MoodIcon from './MoodIcon.svelte';
 	import SupportCard from './SupportCard.svelte';
 	import { settingsStore } from '$lib/stores/settings.svelte';
+	import { SHARED_CONTEXT_NOTE } from '$lib/chat/shared-context';
 	import {
 		Bookmark,
 		ChevronDown,
+		Film,
 		GitBranch,
+		Image as ImageIcon,
+		Link as LinkIcon,
 		MoreHorizontal,
 		Pencil,
 		RefreshCw,
@@ -28,7 +32,8 @@
 		ThumbsDown,
 		ThumbsUp,
 		Volume2,
-		VolumeX
+		VolumeX,
+		X
 	} from 'lucide-svelte';
 
 	let {
@@ -44,7 +49,11 @@
 	let isEditing = $state(false);
 	let editedContent = $state('');
 	let feedbackOpen = $state(false);
-	let feedbackSaved = $state<string | null>(null);
+	let isClearingFeedback = $state(false);
+	// "Thanks" shows only right after a rating is saved, then settles into the rated line.
+	let thanksVisible = $state(false);
+	let thanksTimer: ReturnType<typeof setTimeout> | undefined;
+	const THANKS_MS = 4000;
 	let adjustMenuOpen = $state(false);
 	let moreMenuOpen = $state(false);
 	// Mobile-only: the adjust options expand inside the "More response actions" menu.
@@ -53,6 +62,8 @@
 	$effect(() => {
 		if (!moreMenuOpen) moreAdjustOpen = false;
 	});
+
+	$effect(() => () => clearTimeout(thanksTimer));
 
 	const responseAdjustments = [
 		['Shorter', 'Please make your previous response shorter and clearer.'],
@@ -69,12 +80,45 @@
 		['Go deeper', 'Please go deeper on your previous response.']
 	] as const;
 
+	const NEGATIVE_FEEDBACK: ResponseFeedbackType[] = [
+		'not_helpful',
+		'too_long',
+		'too_generic',
+		'too_much_humor',
+		'wrong_language'
+	];
+
+	const ratedLabel = $derived(
+		message.feedbackType
+			? RESPONSE_FEEDBACK_LABELS[message.feedbackType as ResponseFeedbackType]
+			: null
+	);
+
+	// Changing a rating offers every option; a first "Needs work" offers the negative ones.
+	const feedbackOptions = $derived<ResponseFeedbackType[]>(
+		message.feedbackType ? ['helpful', ...NEGATIVE_FEEDBACK] : NEGATIVE_FEEDBACK
+	);
+
 	async function submitFeedback(type: ResponseFeedbackType) {
 		if (!message.persisted) return;
 		const saved = await chatStore.recordResponseFeedback(message.id, type);
 		if (saved) {
-			feedbackSaved = RESPONSE_FEEDBACK_LABELS[type];
 			feedbackOpen = false;
+			thanksVisible = true;
+			clearTimeout(thanksTimer);
+			thanksTimer = setTimeout(() => (thanksVisible = false), THANKS_MS);
+		}
+	}
+
+	async function clearFeedback() {
+		if (!message.persisted || isClearingFeedback) return;
+		isClearingFeedback = true;
+		const cleared = await chatStore.clearResponseFeedback(message.id);
+		isClearingFeedback = false;
+		if (cleared) {
+			feedbackOpen = false;
+			thanksVisible = false;
+			clearTimeout(thanksTimer);
 		}
 	}
 
@@ -272,12 +316,73 @@
 					{/if}
 				</div>
 
+				{#if message.role === 'user' && message.sharedContext?.length}
+					<div
+						class="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 px-1 text-xs text-slate-gray"
+						role="note"
+						aria-label="Shared context"
+					>
+						<ul class="flex min-w-0 flex-wrap justify-end gap-1.5">
+							{#each message.sharedContext as item, index (index)}
+								<li
+									class="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-slate-gray/15 px-2 py-0.5 text-pale-silver"
+								>
+									{#if item.kind === 'image'}
+										<ImageIcon size={12} class="shrink-0" aria-hidden="true" />
+									{:else if item.kind === 'video'}
+										<Film size={12} class="shrink-0" aria-hidden="true" />
+									{:else}
+										<LinkIcon size={12} class="shrink-0" aria-hidden="true" />
+									{/if}
+									<span class="sr-only"
+										>{item.kind === 'link'
+											? 'Link'
+											: item.kind === 'video'
+												? 'Video'
+												: 'Image'}:</span
+									>
+									<span class="truncate">{item.label}</span>
+								</li>
+							{/each}
+						</ul>
+						<span>{SHARED_CONTEXT_NOTE}</span>
+						<button
+							type="button"
+							onclick={() => chatStore.hideSharedContext(message.id)}
+							class="message-action min-h-11 md:min-h-7"
+							aria-label="Hide shared context note">Hide</button
+						>
+					</div>
+				{/if}
+
 				{#if supportCard}
 					<SupportCard
 						category={supportCard.category}
 						language={supportCard.language}
 						emergencyNumber={settingsStore.localEmergencyNumber || null}
 					/>
+				{/if}
+
+				{#if message.role === 'assistant' && message.interrupted && !chatStore.isStreaming && !chatStore.isThinking}
+					<div class="flex flex-wrap items-center gap-2 px-1 text-xs">
+						<span
+							class="rounded-full border border-moon-amber/30 bg-moon-amber/10 px-2 py-0.5 font-medium text-moon-amber"
+						>
+							Interrupted
+						</span>
+						{#if isLastAssistant}
+							<button
+								type="button"
+								onclick={() => chatStore.retryInterrupted(message.id)}
+								disabled={chatStore.isRerolling}
+								class="message-action min-h-11 md:min-h-8"
+								aria-label="Retry this interrupted reply"
+							>
+								<RefreshCw size={15} aria-hidden="true" />
+								<span>Retry</span>
+							</button>
+						{/if}
+					</div>
 				{/if}
 
 				{#if message.role === 'assistant' && isLastAssistant && message.content}
@@ -304,9 +409,7 @@
 							<Bookmark size={15} aria-hidden="true" />
 							<span>Save</span>
 						</button>
-						{#if feedbackSaved}
-							<span class="px-2 text-xs text-cyan-glow">Thanks — {feedbackSaved}.</span>
-						{:else if message.persisted}
+						{#if message.persisted && !message.feedbackType}
 							<button
 								type="button"
 								onclick={() => submitFeedback('helpful')}
@@ -399,7 +502,7 @@
 									<Bookmark size={15} aria-hidden="true" />
 									Save
 								</button>
-								{#if message.persisted && !feedbackSaved}
+								{#if message.persisted && !message.feedbackType}
 									<button
 										type="button"
 										role="menuitem"
@@ -468,7 +571,34 @@
 									<GitBranch size={15} aria-hidden="true" />
 									Branch here
 								</button>
-								{#if message.persisted}
+								{#if message.persisted && message.feedbackType}
+									<!-- Mobile mirror of the rated line's Change / Clear. -->
+									<button
+										type="button"
+										role="menuitem"
+										class="md:hidden"
+										onclick={() => {
+											feedbackOpen = true;
+											moreMenuOpen = false;
+										}}
+									>
+										<Pencil size={15} aria-hidden="true" />
+										Change rating
+									</button>
+									<button
+										type="button"
+										role="menuitem"
+										class="md:hidden"
+										disabled={isClearingFeedback}
+										onclick={() => {
+											moreMenuOpen = false;
+											void clearFeedback();
+										}}
+									>
+										<X size={15} aria-hidden="true" />
+										Clear rating
+									</button>
+								{:else if message.persisted}
 									<button
 										type="button"
 										role="menuitem"
@@ -484,20 +614,65 @@
 							</div>
 						</Popover>
 					</div>
+				{/if}
 
-					{#if feedbackOpen && message.persisted}
-						<div class="mt-2 flex flex-wrap gap-2 px-1" aria-label="Response feedback">
-							{#each ['not_helpful', 'too_long', 'too_generic', 'too_much_humor', 'wrong_language'] as ResponseFeedbackType[] as type (type)}
-								<button
-									type="button"
-									onclick={() => submitFeedback(type)}
-									class="message-action text-soft-red"
-								>
-									{RESPONSE_FEEDBACK_LABELS[type]}
-								</button>
-							{/each}
-						</div>
-					{/if}
+				{#if message.role === 'assistant' && message.persisted}
+					<span class="sr-only" aria-live="polite">
+						{thanksVisible && ratedLabel ? `Thanks — rated ${ratedLabel}.` : ''}
+					</span>
+				{/if}
+
+				{#if message.role === 'assistant' && message.persisted && ratedLabel}
+					<div class="flex flex-wrap items-center gap-1.5 px-1 text-xs">
+						<span class="pr-1 text-cyan-glow">
+							{#if thanksVisible}Thanks —
+							{/if}You rated this: {ratedLabel}
+						</span>
+						<!-- The last reply has these in its "More response actions" menu on mobile. -->
+						<button
+							type="button"
+							onclick={() => (feedbackOpen = !feedbackOpen)}
+							aria-expanded={feedbackOpen}
+							class="message-action min-h-11 md:min-h-8 {isLastAssistant
+								? 'hidden md:inline-flex'
+								: ''}"
+							aria-label="Change your rating"
+						>
+							<Pencil size={13} aria-hidden="true" />
+							<span>Change</span>
+						</button>
+						<button
+							type="button"
+							onclick={clearFeedback}
+							disabled={isClearingFeedback}
+							class="message-action min-h-11 md:min-h-8 {isLastAssistant
+								? 'hidden md:inline-flex'
+								: ''}"
+							aria-label="Clear your rating"
+						>
+							<X size={13} aria-hidden="true" />
+							<span>{isClearingFeedback ? 'Clearing…' : 'Clear'}</span>
+						</button>
+					</div>
+				{/if}
+
+				{#if message.role === 'assistant' && feedbackOpen && message.persisted}
+					<div class="mt-2 flex flex-wrap gap-2 px-1" role="group" aria-label="Response feedback">
+						{#each feedbackOptions as type (type)}
+							<button
+								type="button"
+								onclick={() => submitFeedback(type)}
+								aria-pressed={message.feedbackType === type}
+								class="message-action min-h-11 md:min-h-8 {type === 'helpful'
+									? 'text-cyan-glow'
+									: 'text-soft-red'} {message.feedbackType === type
+									? 'border-cyan-glow/50 bg-cyan-glow/10'
+									: ''}"
+							>
+								{RESPONSE_FEEDBACK_LABELS[type]}
+							</button>
+						{/each}
+					</div>
 				{/if}
 
 				{#if message.role === 'user' && message.persisted && !isEditing && !chatStore.isStreaming && !chatStore.isThinking}
