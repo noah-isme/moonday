@@ -1,40 +1,13 @@
 import { db } from '$lib/server/db';
+import { getOrCreateDefaultUserProfile } from '$lib/server/db/queries/profiles';
 import { users, userProfiles } from '$lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
-async function getOrCreateDefaultUser() {
-	let [user] = await db.select().from(users).limit(1);
-	if (!user) {
-		const [newUser] = await db.insert(users).values({ displayName: 'Noah' }).returning();
-		user = newUser;
-	}
-	return user;
-}
-
 export const load: PageServerLoad = async () => {
-	const user = await getOrCreateDefaultUser();
-	let [profile] = await db.select().from(userProfiles).where(eq(userProfiles.id, user.id));
-
-	if (!profile) {
-		const [newProfile] = await db
-			.insert(userProfiles)
-			.values({
-				id: user.id,
-				name: 'Noah',
-				bio: 'Senior Software Architect',
-				occupation: 'Software Architect',
-				communicationStyle: {
-					formality: 'To-the-point',
-					tone: 'Straightforward',
-					sarcasmLevel: 'none'
-				}
-			})
-			.returning();
-		profile = newProfile;
-	}
+	const { profile } = await getOrCreateDefaultUserProfile();
 
 	return {
 		profile
@@ -62,7 +35,7 @@ const profileSchema = z.object({
 
 export const actions: Actions = {
 	default: async ({ request }) => {
-		const user = await getOrCreateDefaultUser();
+		const { user } = await getOrCreateDefaultUserProfile();
 		const formData = await request.formData();
 		const name = formData.get('name')?.toString() || '';
 		const bio = formData.get('bio')?.toString() || '';
