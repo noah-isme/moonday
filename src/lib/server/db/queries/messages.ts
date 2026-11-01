@@ -1,6 +1,6 @@
 import { db } from '../client';
-import { messages } from '../schema';
-import { eq, asc } from 'drizzle-orm';
+import { conversations, messages } from '../schema';
+import { and, asc, eq, gte, isNotNull, lt } from 'drizzle-orm';
 
 export interface CreateMessageInput {
 	conversationId: string;
@@ -58,4 +58,32 @@ export async function updateMessageEmotion(
 
 export async function deleteMessagesByConversationId(conversationId: string) {
 	return db.delete(messages).where(eq(messages.conversationId, conversationId)).returning();
+}
+
+/**
+ * Emotion tone of the user's own messages in `[start, end)`, oldest first.
+ * Only labelled `role = 'user'` rows; message content is never selected.
+ */
+export async function getUserMessageEmotionsInRange(userId: string, start: Date, end: Date) {
+	const rows = await db
+		.select({
+			createdAt: messages.createdAt,
+			emotionLabel: messages.emotionLabel,
+			moodScore: messages.moodScore
+		})
+		.from(messages)
+		.innerJoin(conversations, eq(messages.conversationId, conversations.id))
+		.where(
+			and(
+				eq(conversations.userId, userId),
+				eq(messages.role, 'user'),
+				isNotNull(messages.emotionLabel),
+				gte(messages.createdAt, start),
+				lt(messages.createdAt, end)
+			)
+		)
+		.orderBy(asc(messages.createdAt));
+	return rows.flatMap((row) =>
+		row.emotionLabel === null ? [] : [{ ...row, emotionLabel: row.emotionLabel }]
+	);
 }

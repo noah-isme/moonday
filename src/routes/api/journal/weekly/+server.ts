@@ -11,6 +11,7 @@ import {
 	weeklyReflections
 } from '$lib/server/db/schema';
 import { buildWeeklyDraft, startOfWeek } from '$lib/server/journal/weekly';
+import { loadEmotionWeekSummary } from '$lib/server/journal/emotion-week';
 
 async function getUser() {
 	let [user] = await db.select().from(users).limit(1);
@@ -53,7 +54,7 @@ export const GET: RequestHandler = async () => {
 	try {
 		const user = await getUser();
 		const weekStart = startOfWeek();
-		const [source, reflection] = await Promise.all([
+		const [source, reflection, emotionSummary] = await Promise.all([
 			sources(user.id, weekStart),
 			db
 				.select()
@@ -61,13 +62,15 @@ export const GET: RequestHandler = async () => {
 				.where(
 					and(eq(weeklyReflections.userId, user.id), eq(weeklyReflections.weekStart, weekStart))
 				)
-				.limit(1)
+				.limit(1),
+			loadEmotionWeekSummary(user.id, weekStart)
 		]);
 		return json({
 			weekStart,
 			timeline: source,
 			draft: buildWeeklyDraft(source),
-			reflection: reflection[0] || null
+			reflection: reflection[0] || null,
+			emotionSummary
 		});
 	} catch {
 		return json(

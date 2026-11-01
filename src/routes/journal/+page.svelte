@@ -3,7 +3,7 @@
 	import { uiStore } from '$lib/stores/ui.svelte';
 	import { buildTrendSeries, type TrendRange } from '$lib/journal/trends';
 	import { onMount } from 'svelte';
-	import { Lightbulb } from 'lucide-svelte';
+	import { ArrowDown, ArrowRight, ArrowUp, Lightbulb } from 'lucide-svelte';
 	import { emotionHex, emotionDisplay, isEmotionLabel } from '$lib/emotion/palette';
 	import AvatarMoonStatic from '$lib/components/AvatarMoonStatic.svelte';
 
@@ -39,6 +39,17 @@
 		suggestedFocus?: string;
 		correction?: string;
 	}
+	interface EmotionSummaryData {
+		weekStart: string;
+		sampleSize: { moods: number; messages: number };
+		averageMood: number | null;
+		previousAverageMood: number | null;
+		delta: number | null;
+		dailyAverages: { date: string; average: number | null }[];
+		topEmotions: { label: string; count: number; share: number }[];
+		notableShifts: { date: string; from: number; to: number; change: number }[];
+		narrative: string;
+	}
 
 	let trendsData = $state<TrendData[]>([]);
 	let reflections = $state<ReflectionData[]>([]);
@@ -49,6 +60,9 @@
 	let correction = $state('');
 	let showCorrection = $state(false);
 	let trendRange = $state<TrendRange>('week');
+	let emotionSummary = $state<EmotionSummaryData | null>(null);
+	let deeperNarrative = $state<{ text: string; source: 'ai' | 'deterministic' } | null>(null);
+	let narrativeLoading = $state(false);
 
 	const trendRanges: Array<{ value: TrendRange; label: string }> = [
 		{ value: 'day', label: 'Day' },
@@ -70,6 +84,7 @@
 				weekly = data.reflection;
 				weeklyDraft = data.draft;
 				weekStart = data.weekStart;
+				emotionSummary = data.emotionSummary ?? null;
 			}
 
 			// A non-ok response left the page looking simply empty, which reads as
@@ -100,6 +115,40 @@
 			weeklyLoading = false;
 		}
 	}
+
+	async function reflectDeeper() {
+		narrativeLoading = true;
+		try {
+			const response = await fetch('/api/journal/weekly/narrative', { method: 'POST' });
+			if (response.status === 429) {
+				uiStore.setNotice('That was a few requests in a row. Try again in a minute.', 'error');
+				return;
+			}
+			if (!response.ok) throw new Error('Unable to reflect on this week.');
+			const data = await response.json();
+			deeperNarrative = { text: data.narrative, source: data.source };
+		} catch (error) {
+			console.error(error);
+			uiStore.setNotice('Could not reflect on this week right now. Please try again.', 'error');
+		} finally {
+			narrativeLoading = false;
+		}
+	}
+
+	function emotionName(label: string) {
+		return isEmotionLabel(label)
+			? emotionDisplay(label)
+			: label.charAt(0).toUpperCase() + label.slice(1);
+	}
+
+	let moodTrend = $derived.by(() => {
+		const delta = emotionSummary?.delta;
+		if (delta === null || delta === undefined) return null;
+		if (Math.abs(delta) < 0.5) return { icon: ArrowRight, text: 'about the same as last week' };
+		return delta > 0
+			? { icon: ArrowUp, text: 'a little lighter than last week' }
+			: { icon: ArrowDown, text: 'a little heavier than last week' };
+	});
 
 	async function giveWeeklyFeedback(action: 'dismiss' | 'correct') {
 		if (!weekly || (action === 'correct' && !correction.trim())) return;
@@ -288,6 +337,94 @@
 				No weekly reflection yet. A few check-ins or conversations give MOONDAY something to reflect
 				on.
 			</p>
+		{/if}
+
+		{#if emotionSummary}
+			<section
+				aria-labelledby="emotional-weather-heading"
+				aria-busy={narrativeLoading}
+				class="mt-5 rounded-2xl border border-slate-gray/10 bg-deep-navy/45 p-4"
+			>
+				<div class="flex flex-wrap items-start justify-between gap-3">
+					<h3 id="emotional-weather-heading" class="text-sm font-bold text-soft-white">
+						Emotional weather this week
+					</h3>
+					{#if emotionSummary.averageMood !== null}
+						<p class="flex items-center gap-1.5 text-sm text-pale-silver">
+							<span
+								>Average mood <span class="tabular-nums font-semibold"
+									>{formatScore(emotionSummary.averageMood)}</span
+								></span
+							>
+							{#if moodTrend}
+								{@const TrendIcon = moodTrend.icon}
+								<span class="flex items-center gap-1 text-slate-gray">
+									<span aria-hidden="true">·</span>
+									<TrendIcon size={14} aria-hidden="true" />
+									{moodTrend.text}
+								</span>
+							{/if}
+						</p>
+					{/if}
+				</div>
+
+				{#if emotionSummary.topEmotions.length > 0}
+					<ul aria-label="Most frequent feelings" class="mt-3 flex flex-wrap gap-2">
+						{#each emotionSummary.topEmotions as emotion (emotion.label)}
+							<li
+								class="flex items-center gap-1.5 rounded-full border border-slate-gray/15 px-2.5 py-1 text-xs font-semibold text-pale-silver"
+							>
+								{#if isEmotionLabel(emotion.label)}
+									<span
+										class="h-2 w-2 rounded-full"
+										style:background-color={emotionHex(emotion.label)}
+										aria-hidden="true"
+									></span>
+								{/if}
+								{emotionName(emotion.label)}
+								<span class="text-slate-gray tabular-nums">{Math.round(emotion.share * 100)}%</span>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+
+				{#if emotionSummary.notableShifts.length > 0}
+					<ul aria-label="Noticeable shifts" class="mt-3 space-y-1 text-sm text-slate-gray">
+						{#each emotionSummary.notableShifts as shift (shift.date)}
+							<li>
+								Around {formatDate(shift.date)}: {formatScore(shift.from)} to {formatScore(
+									shift.to
+								)},
+								{shift.change > 0 ? 'lighter' : 'heavier'} than the day before
+							</li>
+						{/each}
+					</ul>
+				{/if}
+
+				<p class="mt-3 text-sm leading-relaxed text-pale-silver" aria-live="polite">
+					{deeperNarrative?.text ?? emotionSummary.narrative}
+				</p>
+				{#if deeperNarrative}
+					<p class="mt-1 text-xs text-slate-gray">
+						{deeperNarrative.source === 'ai'
+							? 'Written by MOONDAY from this week’s numbers only.'
+							: 'MOONDAY kept the simple summary this time.'}
+					</p>
+				{/if}
+
+				<div class="mt-3 flex flex-wrap items-center gap-2">
+					<button
+						type="button"
+						onclick={reflectDeeper}
+						disabled={narrativeLoading}
+						class="min-h-11 rounded-lg border border-violet-glow/25 px-3 text-sm font-semibold text-violet-glow hover:bg-violet-glow/10 disabled:opacity-50 md:min-h-9"
+						>{narrativeLoading ? 'Reflecting…' : 'Reflect a little deeper'}</button
+					>
+				</div>
+				<p class="mt-3 text-xs text-slate-gray">
+					Based on your check-ins and chat tone. A pattern, not a diagnosis.
+				</p>
+			</section>
 		{/if}
 	</div>
 
