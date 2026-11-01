@@ -121,6 +121,7 @@ Each of these is small and single-purpose; the directory names are broader than 
 
 - `conversations/summary.ts`, `continuity/daily.ts`, `journal/weekly.ts`
 - `emotion/classify.ts` — emotion label and mood score for a message
+- `emotion/summarize.ts` / `narrative.ts` — deterministic weekly emotion summary and narrative (`/api/journal/weekly`)
 - `context/url-preview.ts` — link previews
 - `prompts/` — `compiler.ts`, `co-viewer.ts`, `index.ts`
 - `tools/browser.ts` — web search via SearXNG, Tavily, or Brave
@@ -137,9 +138,15 @@ Svelte 5 runes throughout. Stores in `src/lib/stores/` (`.svelte.ts`): `characte
 Routes: `/`, `/chat`, `/journal`, `/memories`, `/settings`, with endpoints under `src/routes/api/`.
 Only `/settings` has a server `load`; every other route fetches from the client after mount.
 
-Chat responses stream as SSE from `src/routes/api/chat/+server.ts`. Note that `chat.svelte.ts`
-contains **three near-identical streaming reader loops** (send, reroll, regenerate) — a change to
-token handling usually needs applying to all three.
+Chat responses stream as SSE from `src/routes/api/chat/+server.ts`. In `chat.svelte.ts`, send, edit
+and reroll share **one** private streaming helper, `streamAssistantReply()` (with `chatRequestBody()`
+for the common request fields); token handling changes go there. Each flow keeps its own `fetch` and
+`catch` so error copy stays flow-specific.
+
+The `/chat` and `/settings` pages are thin shells over components in `src/lib/components/chat/` and
+`src/lib/components/settings/`; scroll and voice-playback logic live in `src/lib/chat/*.svelte.ts`.
+Synced check-in preferences (five keys, in `user_profiles.preferences`) go through `/api/settings`;
+localStorage is a cache, with dirty/pending tracking in `src/lib/settings/preferences.ts`.
 
 ## Testing notes
 

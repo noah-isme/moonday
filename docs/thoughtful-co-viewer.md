@@ -81,6 +81,8 @@ Add the starter action, response-mode chips, and prompt instructions. Persist on
 
 Add URL previews and optional screenshot upload with explicit deletion controls. Keep content scoped to the current conversation by default.
 
+**Phase 2 status.** "Bring something you saw" can now carry a link preview (fetched through `/api/context-preview`) and up to two screenshots together with a response mode. Each attachment shows as a chip with its own remove button, plus "Clear shared context", before anything is sent. Attachments go to the model for that one reply only: they are never written to `messages`, never suggested as memories, and the sent message shows a session-only "Shared for this reply only — not saved as a memory" note that disappears on reload. Screenshots still need a vision-capable provider (Claude or Kiwi); the server rejects the send otherwise, and the composer stays open with its attachments so the user can remove the screenshot or switch provider. Still excluded: OCR, video transcription, share-sheet or browser-extension capture, any account connection, and persistence of attachments.
+
 ### Phase 3 — deliberate integrations
 
 Only after the private flow is valuable, consider opt-in share-sheet or browser-extension capture. Never add passive monitoring as a default.
