@@ -15,6 +15,7 @@ import {
 	weeklyReflections
 } from '../lib/server/db/schema';
 import { createMessage } from '../lib/server/db/queries/messages';
+import { updatePreferences } from '../lib/server/db/queries/profiles';
 import { collectUserExport, UNDECRYPTABLE_PLACEHOLDER } from '../lib/server/db/queries/export';
 import { setTestKeyOverride } from '../lib/server/db/encryption';
 import { getRuntimeEnvironment } from '../lib/server/config/runtime';
@@ -127,7 +128,12 @@ describe.skipIf(!databaseAvailable)('GET /api/export', () => {
 
 		const body = await response.json();
 		expect(body.app).toEqual({ name: 'MOONDAY', schemaVersion: 1 });
-		expect(body.profile).toEqual({ name: 'Noah', bio: 'Night owl', occupation: 'Designer' });
+		expect(body.profile).toEqual({
+			name: 'Noah',
+			bio: 'Night owl',
+			occupation: 'Designer',
+			preferences: {}
+		});
 		expect(body.undecryptableRows).toBe(0);
 		expect(body.memories).toHaveLength(1);
 		expect(body.memories[0]).toMatchObject({ title: 'Walks help', content: MEMORY_TEXT });
@@ -237,6 +243,24 @@ describe.skipIf(!databaseAvailable)('GET /api/export', () => {
 			});
 		} finally {
 			transaction.mockRestore();
+		}
+	});
+
+	it('export includes synced preferences', async () => {
+		// Its own user and profile: the shared default user's preferences stay untouched.
+		const [own] = await db.insert(users).values({ displayName: 'Preferences user' }).returning();
+		try {
+			await db.insert(userProfiles).values({ id: own.id, name: 'Prefs' });
+			expect(await updatePreferences(own.id, { proactiveCheckInTime: 'evening' })).toEqual({
+				proactiveCheckInTime: 'evening'
+			});
+			const exported = await collectUserExport(own.id);
+			expect(exported.profile.preferences).toEqual({ proactiveCheckInTime: 'evening' });
+			expect(JSON.parse(JSON.stringify(exported)).profile.preferences).toEqual({
+				proactiveCheckInTime: 'evening'
+			});
+		} finally {
+			await db.delete(users).where(eq(users.id, own.id));
 		}
 	});
 

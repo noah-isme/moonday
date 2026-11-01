@@ -10,6 +10,7 @@ import {
 	weeklyReflections
 } from '../schema';
 import { decrypt } from '../encryption';
+import { sanitizePreferences, type UserPreferences } from '../../../settings/preferences';
 import { asc, eq, sql } from 'drizzle-orm';
 
 /**
@@ -106,7 +107,13 @@ export interface ExportConversation {
 export interface UserExport {
 	exportedAt: string;
 	app: { name: 'MOONDAY'; schemaVersion: typeof EXPORT_SCHEMA_VERSION };
-	profile: { name: string; bio: string | null; occupation: string | null };
+	profile: {
+		name: string;
+		bio: string | null;
+		occupation: string | null;
+		/** Synced preferences only (see `SYNCED_PREFERENCE_KEYS`). */
+		preferences: UserPreferences;
+	};
 	memories: ExportMemory[];
 	moodLogs: ExportMoodLog[];
 	dailyReflections: ExportDailyReflection[];
@@ -158,7 +165,12 @@ async function collectInSnapshot(tx: ExportTx, userId: string, now: Date): Promi
 		.where(eq(users.id, userId))
 		.limit(1);
 	const [profileRow] = await tx
-		.select({ name: userProfiles.name, bio: userProfiles.bio, occupation: userProfiles.occupation })
+		.select({
+			name: userProfiles.name,
+			bio: userProfiles.bio,
+			occupation: userProfiles.occupation,
+			preferences: userProfiles.preferences
+		})
 		.from(userProfiles)
 		.where(eq(userProfiles.id, userId))
 		.limit(1);
@@ -290,7 +302,8 @@ async function collectInSnapshot(tx: ExportTx, userId: string, now: Date): Promi
 		profile: {
 			name: profileRow?.name ?? userRow?.displayName ?? '',
 			bio: profileRow?.bio ?? null,
-			occupation: profileRow?.occupation ?? null
+			occupation: profileRow?.occupation ?? null,
+			preferences: sanitizePreferences(profileRow?.preferences ?? {})
 		},
 		memories: memoryRows.map((row) => ({
 			id: row.id,

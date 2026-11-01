@@ -6,7 +6,12 @@ function fixture(): UserExport {
 	return {
 		exportedAt: '2026-10-04T08:00:00.000Z',
 		app: { name: 'MOONDAY', schemaVersion: 1 },
-		profile: { name: 'Noah', bio: 'Likes <b>tea</b>', occupation: null },
+		profile: {
+			name: 'Noah',
+			bio: 'Likes <b>tea</b>',
+			occupation: null,
+			preferences: { proactiveCheckInTime: 'evening', localEmergencyNumber: '112' }
+		},
 		memories: [
 			{
 				id: 'm2',
@@ -113,6 +118,7 @@ describe('renderExportMarkdown', () => {
 		expect(md.startsWith('# MOONDAY export\n')).toBe(true);
 		for (const heading of [
 			'## Profile',
+			'## Preferences',
 			'## Memories (2)',
 			'## Mood logs (1)',
 			'## Daily reflections (1)',
@@ -186,6 +192,7 @@ describe('renderExportMarkdown', () => {
 		expect(headings).toEqual([
 			'# MOONDAY export',
 			'## Profile',
+			'## Preferences',
 			'## Memories (2)',
 			'### First memory',
 			'### Walks ## Conversations (0) _None._',
@@ -257,5 +264,26 @@ describe('renderExportMarkdown', () => {
 		const md = renderExportMarkdown(data);
 		expect(md).toContain('## Memories (0)\n\n_None._');
 		expect(md).toContain('2 item(s) could not be decrypted');
+	});
+
+	it('lists only the synced keys in the Preferences block', () => {
+		const data = fixture();
+		data.profile.preferences = {
+			onboardingCompleted: true,
+			localEmergencyNumber: '',
+			// Not a synced key: must never appear, even if a stored object carries it.
+			...({ theme: 'light', model: 'secret-model' } as object)
+		};
+		const md = renderExportMarkdown(data);
+		const block = md.slice(md.indexOf('## Preferences'), md.indexOf('## Memories'));
+		expect(block.split('\n').filter((line) => line.startsWith('- '))).toEqual([
+			'- Local emergency number: (cleared)',
+			'- Welcome tour completed: yes'
+		]);
+		expect(md).not.toContain('secret-model');
+		expect(md).not.toMatch(/theme/i);
+
+		data.profile.preferences = {};
+		expect(renderExportMarkdown(data)).toContain('## Preferences\n\n_None set._');
 	});
 });

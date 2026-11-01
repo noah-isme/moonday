@@ -12,6 +12,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { vector } from 'drizzle-orm/pg-core';
 import { encrypt, decrypt } from './encryption';
+import type { UserPreferences } from '../../settings/preferences';
 
 export const encryptedText = customType<{ data: string }>({
 	dataType() {
@@ -44,7 +45,8 @@ export const userProfiles = pgTable('user_profiles', {
 	communicationStyle: jsonb('communication_style')
 		.$type<Record<string, unknown>>()
 		.default({})
-		.notNull()
+		.notNull(),
+	preferences: jsonb('preferences').$type<UserPreferences>().notNull().default({})
 });
 
 export const characterProfiles = pgTable('character_profiles', {

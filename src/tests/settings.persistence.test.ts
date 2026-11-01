@@ -30,7 +30,8 @@ describe('settings persistence', () => {
 			proactiveCheckInTime: 'evening',
 			localEmergencyNumber: '+62 119',
 			theme: 'system',
-			checkInRemindersEnabled: true
+			checkInRemindersEnabled: true,
+			onboardingCompleted: true
 		};
 		const raw = JSON.stringify(serializeSettings({ ...custom }));
 		expect(parseSettings(raw)).toEqual(custom);
@@ -66,6 +67,7 @@ describe('settings persistence', () => {
 		expect(parsed.localEmergencyNumber).toBe('');
 		expect(parsed.theme).toBe('dark');
 		expect(parsed.checkInRemindersEnabled).toBe(false);
+		expect(parsed.onboardingCompleted).toBe(false);
 		expect(parsed.provider).toBe('groq');
 		expect(parsed.model).toBe('m');
 		expect(parsed.responseLanguage).toBe('en');
@@ -82,9 +84,24 @@ describe('settings persistence', () => {
 				voiceRate: 5,
 				voiceInputEnabled: 'yes',
 				proactiveCheckInFrequency: 'monthly',
-				proactiveCheckInTime: 'night'
+				proactiveCheckInTime: 'night',
+				onboardingCompleted: 'yes'
 			})
 		);
 		expect(parsed).toEqual(DEFAULT_SETTINGS);
+	});
+
+	it('defaults onboardingCompleted to false and round-trips it', () => {
+		expect(DEFAULT_SETTINGS.onboardingCompleted).toBe(false);
+		expect(parseSettings(null).onboardingCompleted).toBe(false);
+		expect(parseSettings(JSON.stringify({ onboardingCompleted: true })).onboardingCompleted).toBe(
+			true
+		);
+		expect(parseSettings(JSON.stringify({ onboardingCompleted: 1 })).onboardingCompleted).toBe(
+			false
+		);
+		const done = serializeSettings({ ...DEFAULT_SETTINGS, onboardingCompleted: true });
+		expect(done.onboardingCompleted).toBe(true);
+		expect(parseSettings(JSON.stringify(done)).onboardingCompleted).toBe(true);
 	});
 });

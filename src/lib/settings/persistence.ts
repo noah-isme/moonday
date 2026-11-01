@@ -25,6 +25,7 @@ export interface PersistedSettings {
 	localEmergencyNumber: string;
 	theme: ThemePreference;
 	checkInRemindersEnabled: boolean;
+	onboardingCompleted: boolean;
 }
 
 export const DEFAULT_SETTINGS: PersistedSettings = {
@@ -41,7 +42,8 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
 	proactiveCheckInTime: 'morning',
 	localEmergencyNumber: '',
 	theme: 'dark',
-	checkInRemindersEnabled: false
+	checkInRemindersEnabled: false,
+	onboardingCompleted: false
 };
 
 /**
@@ -107,7 +109,8 @@ export function parseSettings(raw: string | null): PersistedSettings {
 		),
 		localEmergencyNumber: sanitizeEmergencyNumber(p.localEmergencyNumber),
 		theme: pick(p.theme, ['dark', 'light', 'system'], defaults.theme),
-		checkInRemindersEnabled: bool(p.checkInRemindersEnabled, defaults.checkInRemindersEnabled)
+		checkInRemindersEnabled: bool(p.checkInRemindersEnabled, defaults.checkInRemindersEnabled),
+		onboardingCompleted: bool(p.onboardingCompleted, defaults.onboardingCompleted)
 	};
 }
 
@@ -126,6 +129,7 @@ export function serializeSettings(store: PersistedSettings): PersistedSettings {
 		proactiveCheckInTime: store.proactiveCheckInTime,
 		localEmergencyNumber: store.localEmergencyNumber,
 		theme: store.theme,
-		checkInRemindersEnabled: store.checkInRemindersEnabled
+		checkInRemindersEnabled: store.checkInRemindersEnabled,
+		onboardingCompleted: store.onboardingCompleted
 	};
 }

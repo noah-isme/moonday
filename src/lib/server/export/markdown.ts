@@ -1,4 +1,5 @@
 import type { ExportMessage, UserExport } from '$lib/server/db/queries/export';
+import { SYNCED_PREFERENCE_KEYS, sanitizePreferences } from '$lib/settings/preferences';
 
 /**
  * Pure Markdown rendering of a user export. No I/O; deterministic for a given
@@ -70,6 +71,20 @@ function sortBy<T>(items: T[], key: (item: T) => string): T[] {
 
 const day = (isoString: string) => isoString.slice(0, 10);
 
+const PREFERENCE_LABELS: Record<(typeof SYNCED_PREFERENCE_KEYS)[number], string> = {
+	proactiveCheckInsEnabled: 'Proactive check-ins',
+	proactiveCheckInFrequency: 'Check-in frequency',
+	proactiveCheckInTime: 'Check-in time',
+	localEmergencyNumber: 'Local emergency number',
+	onboardingCompleted: 'Welcome tour completed'
+};
+
+function formatPreference(value: unknown): string {
+	if (typeof value === 'boolean') return value ? 'yes' : 'no';
+	if (value === '') return '(cleared)';
+	return String(value);
+}
+
 function speaker(role: string): string {
 	if (role === 'user') return 'You';
 	if (role === 'assistant') return 'MOONDAY';
@@ -101,6 +116,14 @@ export function renderExportMarkdown(data: UserExport): string {
 	lines.push(`- Name: ${text(data.profile.name)}`);
 	lines.push(`- Bio: ${text(data.profile.bio)}`);
 	lines.push(`- Occupation: ${text(data.profile.occupation)}`, '');
+
+	// Synced keys only, in a fixed order; anything else in the object is ignored.
+	const preferences = sanitizePreferences(data.profile.preferences);
+	const preferenceLines = SYNCED_PREFERENCE_KEYS.filter((key) => key in preferences).map(
+		(key) => `- ${PREFERENCE_LABELS[key]}: ${text(formatPreference(preferences[key]))}`
+	);
+	lines.push('## Preferences', '');
+	lines.push(...(preferenceLines.length > 0 ? preferenceLines : ['_None set._']), '');
 
 	section('Memories', data.memories.length);
 	for (const memory of sortBy(data.memories, (m) => m.createdAt)) {

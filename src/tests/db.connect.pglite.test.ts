@@ -121,14 +121,62 @@ describe('PGlite migration runner', () => {
 				};
 
 				expect(await tableCount()).toBe(12);
-				expect(journalEntryCount()).toBe(10);
-				expect(await migrationRowCount(handle)).toBe(10);
+				expect(journalEntryCount()).toBe(11);
+				expect(await migrationRowCount(handle)).toBe(11);
 				const lastId = await lastMigrationId();
 
 				await handle.migrate(migrationsFolder);
 				expect(await tableCount()).toBe(12);
-				expect(await migrationRowCount(handle)).toBe(10);
+				expect(await migrationRowCount(handle)).toBe(11);
 				expect(await lastMigrationId()).toBe(lastId);
+			} finally {
+				await handle.close();
+			}
+		},
+		OPEN_TIMEOUT
+	);
+});
+
+describe('PGlite migration 0010_user_preferences', () => {
+	it(
+		'adds user_profiles.preferences as NOT NULL jsonb defaulting to {}, idempotently',
+		async () => {
+			const migrationsFolder = join(process.cwd(), 'src/lib/server/db/migrations');
+			const handle = await createDatabase('pglite:memory', { quiet: true });
+			try {
+				await handle.migrate(migrationsFolder);
+				const columns = await handle.db.execute(
+					sql`select data_type, is_nullable, column_default from information_schema.columns where table_name = 'user_profiles' and column_name = 'preferences'`
+				);
+				const rows = (columns as unknown as { rows: Record<string, unknown>[] }).rows;
+				expect(rows).toEqual([
+					{ data_type: 'jsonb', is_nullable: 'NO', column_default: "'{}'::jsonb" }
+				]);
+
+				const [user] = await handle.db
+					.execute(sql`insert into users (display_name) values ('Prefs') returning id`)
+					.then((result) => (result as unknown as { rows: { id: string }[] }).rows);
+				await handle.db.execute(
+					sql`insert into user_profiles (id, name) values (${user.id}, 'Prefs')`
+				);
+				const profile = await handle.db.execute(
+					sql`select preferences from user_profiles where id = ${user.id}`
+				);
+				expect((profile as unknown as { rows: unknown[] }).rows).toEqual([{ preferences: {} }]);
+
+				// The statement itself is re-runnable (IF NOT EXISTS), independent of the journal.
+				const statement = readFileSync(join(migrationsFolder, '0010_user_preferences.sql'), 'utf8')
+					.split('\n')
+					.filter((line) => !line.startsWith('--'))
+					.join('\n');
+				await handle.db.execute(sql.raw(statement));
+				expect(
+					(
+						(await handle.db.execute(
+							sql`select count(*)::int as n from information_schema.columns where table_name = 'user_profiles' and column_name = 'preferences'`
+						)) as unknown as { rows: { n: number }[] }
+					).rows[0]?.n
+				).toBe(1);
 			} finally {
 				await handle.close();
 			}
