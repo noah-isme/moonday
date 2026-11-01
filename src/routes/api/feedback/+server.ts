@@ -1,9 +1,13 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { and, count, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '$lib/server/db';
-import { conversations, messages, responseFeedback, users } from '$lib/server/db/schema';
+import { users } from '$lib/server/db/schema';
+import {
+	deleteResponseFeedback,
+	getFeedbackTotals,
+	upsertResponseFeedback
+} from '$lib/server/db/queries/feedback';
 import { RESPONSE_FEEDBACK_TYPES } from '$lib/types/feedback';
 
 async function getUser() {
@@ -17,46 +21,20 @@ const feedbackSchema = z.object({
 	feedbackType: z.enum(RESPONSE_FEEDBACK_TYPES)
 });
 
+const clearFeedbackSchema = z.object({
+	messageId: z.string().uuid()
+});
+
 export const POST: RequestHandler = async ({ request }) => {
 	try {
 		const { messageId, feedbackType } = feedbackSchema.parse(await request.json());
 		const user = await getUser();
-		const [message] = await db
-			.select({ id: messages.id, provider: messages.provider, model: messages.model })
-			.from(messages)
-			.innerJoin(conversations, eq(messages.conversationId, conversations.id))
-			.where(
-				and(
-					eq(messages.id, messageId),
-					eq(messages.role, 'assistant'),
-					eq(conversations.userId, user.id)
-				)
-			)
-			.limit(1);
-		if (!message)
+		const feedback = await upsertResponseFeedback({ userId: user.id, messageId, feedbackType });
+		if (!feedback)
 			return json(
 				{ error: { code: 'NOT_FOUND', message: 'Response not found.' } },
 				{ status: 404 }
 			);
-		const [feedback] = await db
-			.insert(responseFeedback)
-			.values({
-				userId: user.id,
-				messageId,
-				feedbackType,
-				provider: message.provider,
-				model: message.model
-			})
-			.onConflictDoUpdate({
-				target: [responseFeedback.userId, responseFeedback.messageId],
-				set: {
-					feedbackType,
-					provider: message.provider,
-					model: message.model,
-					updatedAt: new Date()
-				}
-			})
-			.returning();
 		return json({ feedback });
 	} catch (error) {
 		if (error instanceof z.ZodError)
@@ -71,15 +49,34 @@ export const POST: RequestHandler = async ({ request }) => {
 	}
 };
 
+export const DELETE: RequestHandler = async ({ request }) => {
+	try {
+		const { messageId } = clearFeedbackSchema.parse(await request.json());
+		const user = await getUser();
+		const deleted = await deleteResponseFeedback(user.id, messageId);
+		if (!deleted)
+			return json(
+				{ error: { code: 'NOT_FOUND', message: 'No feedback to clear.' } },
+				{ status: 404 }
+			);
+		return new Response(null, { status: 204 });
+	} catch (error) {
+		if (error instanceof z.ZodError || error instanceof SyntaxError)
+			return json(
+				{ error: { code: 'VALIDATION_ERROR', message: 'Choose a valid response.' } },
+				{ status: 400 }
+			);
+		return json(
+			{ error: { code: 'DATABASE_ERROR', message: 'Unable to clear feedback.' } },
+			{ status: 500 }
+		);
+	}
+};
+
 export const GET: RequestHandler = async () => {
 	try {
 		const user = await getUser();
-		const totals = await db
-			.select({ feedbackType: responseFeedback.feedbackType, count: count(responseFeedback.id) })
-			.from(responseFeedback)
-			.where(eq(responseFeedback.userId, user.id))
-			.groupBy(responseFeedback.feedbackType)
-			.orderBy(desc(count(responseFeedback.id)));
+		const totals = await getFeedbackTotals(user.id);
 		return json({
 			totals,
 			privacy:

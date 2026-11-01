@@ -4,12 +4,14 @@ import { and, asc, desc, eq, lt, or } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { characterProfiles, conversations, messages, users } from '$lib/server/db/schema';
 import { hydrateAssistantEmotions } from '$lib/server/conversations/emotion';
+import { getFeedbackForMessages } from '$lib/server/db/queries/feedback';
 import { z } from 'zod';
 import { logError } from '$lib/server/logging';
 
 const INITIAL_MESSAGE_LIMIT = 40;
 
 async function getMessagePage(
+	userId: string,
 	conversationId: string,
 	before?: Date,
 	beforeId?: string,
@@ -35,7 +37,14 @@ async function getMessagePage(
 		.limit(limit + 1);
 	const hasMore = rows.length > limit;
 	const page = rows.slice(0, limit).reverse();
-	return { messages: hydrateAssistantEmotions(page), hasMore };
+	const feedback = await getFeedbackForMessages(
+		userId,
+		page.filter((row) => row.role === 'assistant').map((row) => row.id)
+	);
+	const hydrated = hydrateAssistantEmotions(page).map((row) =>
+		row.role === 'assistant' ? { ...row, feedbackType: feedback.get(row.id) ?? null } : row
+	);
+	return { messages: hydrated, hasMore };
 }
 
 const messagePageSchema = z.object({
@@ -65,7 +74,13 @@ export const GET: RequestHandler = async ({ url }) => {
 			}
 
 			return json(
-				await getMessagePage(input.conversationId, input.before, input.beforeId, input.limit)
+				await getMessagePage(
+					user.id,
+					input.conversationId,
+					input.before,
+					input.beforeId,
+					input.limit
+				)
 			);
 		}
 
@@ -86,7 +101,8 @@ export const GET: RequestHandler = async ({ url }) => {
 
 		const messagePages = await Promise.all(
 			savedConversations.map(
-				async (conversation) => [conversation.id, await getMessagePage(conversation.id)] as const
+				async (conversation) =>
+					[conversation.id, await getMessagePage(user.id, conversation.id)] as const
 			)
 		);
 		const messagesByConversation = Object.fromEntries(
