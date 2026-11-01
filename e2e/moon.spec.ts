@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { mockSettingsApi, seedSettings } from './helpers/settings-seed';
 
 // Same conversation fixtures and API mocks as e2e/chat-layout.spec.ts, so /chat
 // never creates a conversation and every route renders deterministically.
@@ -42,6 +43,8 @@ const viewports = [
 const RUNNING_MOON = '[data-moon-running="true"]';
 
 test.beforeEach(async ({ page }) => {
+	await seedSettings(page);
+	await mockSettingsApi(page);
 	await page.route('**/api/conversations**', async (route) => {
 		if (route.request().method() !== 'GET') return route.continue();
 		await route.fulfill({

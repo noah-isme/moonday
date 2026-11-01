@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { mockSettingsApi, seedSettings } from './helpers/settings-seed';
 
 const fixedMoodLogs = [
 	{
@@ -156,6 +157,30 @@ const fixedWeekly = {
 		insights: ['You kept building MOONDAY in view.'],
 		suggestions: ['Choose one small, realistic thing that would make the next few days easier.']
 	},
+	emotionSummary: {
+		weekStart: '2026-07-20',
+		sampleSize: { moods: 4, messages: 3 },
+		averageMood: 0.7,
+		previousAverageMood: -0.3,
+		delta: 1,
+		dailyAverages: [
+			{ date: '2026-07-20', average: 2 },
+			{ date: '2026-07-21', average: 3 },
+			{ date: '2026-07-22', average: -1 },
+			{ date: '2026-07-23', average: 0 },
+			{ date: '2026-07-24', average: null },
+			{ date: '2026-07-25', average: null },
+			{ date: '2026-07-26', average: null }
+		],
+		topEmotions: [
+			{ label: 'calm', count: 3, share: 0.43 },
+			{ label: 'tired', count: 2, share: 0.29 },
+			{ label: 'hopeful', count: 1, share: 0.14 }
+		],
+		notableShifts: [{ date: '2026-07-22', from: 3, to: -1, change: -4 }],
+		narrative:
+			'Your check-ins leaned toward calm, tired and hopeful, with the overall tone somewhere around the middle. Compared with last week, things seemed a little lighter. A noticeable shift around Wednesday, when the day felt heavier than the one before. This is a pattern in what you logged, not a diagnosis.'
+	},
 	weekStart: '2026-07-20'
 };
 
@@ -247,6 +272,9 @@ test.describe('MOONDAY Visual Regression Tests', () => {
 			}
 		}, fixedMoodLogs);
 
+		// Seeds onboardingCompleted: true so no snapshot captures the welcome tour.
+		await seedSettings(page);
+
 		// Mock all API routes with fixed fixtures
 		await page.route('**/api/mood**', (route) =>
 			route.fulfill({
@@ -308,13 +336,7 @@ test.describe('MOONDAY Visual Regression Tests', () => {
 			})
 		);
 
-		await page.route('**/api/settings**', (route) =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify(fixedSettings)
-			})
-		);
+		await mockSettingsApi(page, {}, fixedSettings);
 	});
 
 	test.afterEach(() => {
@@ -348,13 +370,8 @@ test.describe('MOONDAY Visual Regression Tests', () => {
 
 	test.describe('light theme', () => {
 		test.beforeEach(async ({ page }) => {
-			await page.addInitScript(() => {
-				try {
-					localStorage.setItem('moonday_settings', JSON.stringify({ theme: 'light' }));
-				} catch {
-					// Storage is unavailable on about:blank; the real navigation re-runs this.
-				}
-			});
+			// Merged into the same seed, so onboardingCompleted stays true.
+			await seedSettings(page, { theme: 'light' });
 		});
 
 		test('Home page (light) matches visual snapshot', async ({ page }) => {
