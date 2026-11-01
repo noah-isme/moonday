@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolveRoute } from '$app/paths';
 	import MoodIcon from './MoodIcon.svelte';
 	import { supportCardCopy, type SupportCategory, type SupportLanguage } from '$lib/safety/copy';
 
@@ -33,6 +34,28 @@
 					<li>{step}</li>
 				{/each}
 			</ul>
+			{#if copy.links.length > 0}
+				<ul class="flex flex-col gap-1 text-pale-silver">
+					{#each copy.links as link (link.href)}
+						<li>
+							{#if link.href.startsWith('/')}
+								<a class="underline underline-offset-2" href={resolveRoute('/settings#safety')}
+									>{link.label}</a
+								>
+							{:else}
+								<!-- eslint-disable svelte/no-navigation-without-resolve -- external helpline directory, opens in a new tab -->
+								<a
+									class="underline underline-offset-2"
+									href={link.href}
+									target="_blank"
+									rel="noopener noreferrer">{link.label}</a
+								>
+								<!-- eslint-enable svelte/no-navigation-without-resolve -->
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
 			<p class="text-xs text-slate-gray">{copy.footer}</p>
 		</div>
 	</div>

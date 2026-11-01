@@ -15,6 +15,7 @@
 	import { settingsStore } from '$lib/stores/settings.svelte';
 	import { applyTheme, resolveTheme } from '$lib/theme/theme';
 	import AppServices from '$lib/components/AppServices.svelte';
+	import Onboarding from '$lib/components/Onboarding.svelte';
 	import { resolveRoute } from '$app/paths';
 	import {
 		Bookmark,
@@ -268,6 +269,12 @@
 	</nav>
 
 	<AppServices />
+
+	<!-- `ready` stays false on the server and until stored settings are loaded, so the
+	     tour never flashes for someone who has already finished it. -->
+	{#if settingsStore.ready && !settingsStore.onboardingCompleted}
+		<Onboarding />
+	{/if}
 </div>
 
 <style>

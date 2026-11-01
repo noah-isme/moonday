@@ -9,6 +9,10 @@
 		onCheckedIn?: () => void;
 	}>();
 
+	// Unique per instance: the welcome tour embeds this form while the home page
+	// may render its own copy underneath.
+	const uid = $props.id();
+
 	let checkInState = $derived(moodStore.currentCheckIn);
 	// Nothing is selected until the person picks a chip, so a save never records a
 	// feeling they did not choose.
@@ -37,9 +41,9 @@
 	}
 </script>
 
-<form onsubmit={handleSubmit} class="space-y-4" aria-labelledby="mood-check-in-heading">
+<form onsubmit={handleSubmit} class="space-y-4" aria-labelledby="{uid}-mood-check-in-heading">
 	<div class="space-y-1">
-		<h2 id="mood-check-in-heading" class="font-display text-lg font-bold text-soft-white">
+		<h2 id="{uid}-mood-check-in-heading" class="font-display text-lg font-bold text-soft-white">
 			How are you feeling right now?
 		</h2>
 		<p class="hidden text-sm text-slate-gray sm:block">Pick the closest one. Nuance is welcome.</p>
@@ -82,7 +86,7 @@
 			onclick={() => (showDetails = !showDetails)}
 			class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-pale-silver transition-colors hover:text-soft-white"
 			aria-expanded={showDetails}
-			aria-controls="mood-check-in-details"
+			aria-controls="{uid}-mood-check-in-details"
 		>
 			<span>{showDetails ? 'Hide detail' : 'Add detail'}</span>
 			<ChevronDown
@@ -97,16 +101,16 @@
 	</div>
 
 	{#if showDetails}
-		<div id="mood-check-in-details" class="dark-section space-y-5 rounded-2xl p-4">
+		<div id="{uid}-mood-check-in-details" class="dark-section space-y-5 rounded-2xl p-4">
 			<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
 				<div class="space-y-2">
 					<div class="flex items-center justify-between text-sm font-semibold text-slate-gray">
-						<label for="mood-energy">Energy</label>
+						<label for="{uid}-mood-energy">Energy</label>
 						<span class="font-bold text-cyan-glow tabular-nums">{checkInState.energyLevel} / 5</span
 						>
 					</div>
 					<input
-						id="mood-energy"
+						id="{uid}-mood-energy"
 						type="range"
 						min="1"
 						max="5"
@@ -121,11 +125,11 @@
 
 				<div class="space-y-2">
 					<div class="flex items-center justify-between text-sm font-semibold text-slate-gray">
-						<label for="mood-stress">Stress</label>
+						<label for="{uid}-mood-stress">Stress</label>
 						<span class="font-bold text-soft-red tabular-nums">{checkInState.stressLevel} / 5</span>
 					</div>
 					<input
-						id="mood-stress"
+						id="{uid}-mood-stress"
 						type="range"
 						min="1"
 						max="5"
@@ -140,11 +144,11 @@
 			</div>
 
 			<div class="space-y-2">
-				<label for="reflection-note" class="block text-sm font-semibold text-slate-gray"
+				<label for="{uid}-reflection-note" class="block text-sm font-semibold text-slate-gray"
 					>Note (optional)</label
 				>
 				<textarea
-					id="reflection-note"
+					id="{uid}-reflection-note"
 					bind:value={moodStore.currentCheckIn.note}
 					placeholder="Anything on your mind?"
 					rows="3"
